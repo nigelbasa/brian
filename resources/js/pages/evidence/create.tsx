@@ -19,6 +19,7 @@ import {
 import { cn } from '@/lib/utils';
 import CreateEvidenceForm from './partials/create-evidence-form';
 import SidebarUploads from './partials/sidebar';
+import CreateEvidenceFormUpdate from './partials/create-evidence-form-update';
 
 const breadcrumbs: BreadcrumbItem[] = [
     {
@@ -140,7 +141,8 @@ export default function UploadEvidence() {
                     <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
                         <div className="space-y-6 lg:col-span-2">
                             {/* Drop Zone */}
-                            <CreateEvidenceForm />
+                            {/*  <CreateEvidenceForm /> */}
+                            <CreateEvidenceFormUpdate />
                         </div>
 
                         {/* Sidebar Info */}
