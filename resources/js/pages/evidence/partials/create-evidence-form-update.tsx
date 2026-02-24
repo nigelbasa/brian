@@ -34,7 +34,7 @@ import {
     SelectValue,
 } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
-import { cn } from '@/lib/utils';
+import evidence from '@/routes/evidence';
 
 interface FileWithHash {
     file: File;
@@ -48,9 +48,14 @@ const CreateEvidenceFormUpdate = () => {
         [],
     );
 
+    // ── Inertia useForm ───────────────────────────────────────────────────────
+    // Files sit directly in useForm state — exactly like the Inertia docs example.
+    // When post() sees File objects it automatically sends multipart/form-data.
+    // No manual new FormData() or forceFormData needed.
     const { data, setData, post, progress, processing, reset, errors } =
         useForm({
             files: [] as File[],
+            file_hashes: [] as string[], // synced with filesWithHash
             case_number: '',
             evidence_number: '',
             title: '',
@@ -59,23 +64,20 @@ const CreateEvidenceFormUpdate = () => {
             collected_date: '',
             collected_location: '',
             collected_by: '',
-            metadata: {
-                device_info: '',
-                hash_algorithm: 'SHA-256',
-                notes: '',
-            },
+            device_info: '', // sent flat; Laravel reassembles into metadata
+            notes: '',
         });
 
-    // Calculate SHA-256 hash for a file
+    // ── SHA-256 hash calculation ──────────────────────────────────────────────
+
     const calculateFileHash = async (file: File): Promise<string> => {
         try {
             const buffer = await file.arrayBuffer();
             const hashBuffer = await crypto.subtle.digest('SHA-256', buffer);
             const hashArray = Array.from(new Uint8Array(hashBuffer));
-            const hashHex = hashArray
+            return hashArray
                 .map((b) => b.toString(16).padStart(2, '0'))
                 .join('');
-            return hashHex;
         } catch (error) {
             console.error('Error calculating hash:', error);
             toast.error('Failed to calculate file hash');
@@ -83,39 +85,36 @@ const CreateEvidenceFormUpdate = () => {
         }
     };
 
-    // Handle file changes and calculate hashes
+    // Recalculate hashes whenever the file list changes
     React.useEffect(() => {
         const updateHashes = async () => {
-            const newFilesWithHash: FileWithHash[] = [];
+            const next: FileWithHash[] = [];
 
             for (const file of data.files) {
-                // Check if we already have hash for this file
                 const existing = filesWithHash.find((f) => f.file === file);
                 if (existing) {
-                    newFilesWithHash.push(existing);
+                    next.push(existing);
                 } else {
-                    // Add file with calculating status
-                    const fileWithHash: FileWithHash = {
-                        file,
-                        hash: '',
-                        isCalculating: true,
-                    };
-                    newFilesWithHash.push(fileWithHash);
-
-                    // Calculate hash asynchronously
+                    next.push({ file, hash: '', isCalculating: true });
                     calculateFileHash(file).then((hash) => {
-                        setFilesWithHash((prev) =>
-                            prev.map((f) =>
+                        setFilesWithHash((prev) => {
+                            const updated = prev.map((f) =>
                                 f.file === file
                                     ? { ...f, hash, isCalculating: false }
                                     : f,
-                            ),
-                        );
+                            );
+                            // Keep file_hashes in sync with useForm so Inertia sends them
+                            setData(
+                                'file_hashes',
+                                updated.map((f) => f.hash),
+                            );
+                            return updated;
+                        });
                     });
                 }
             }
 
-            setFilesWithHash(newFilesWithHash);
+            setFilesWithHash(next);
         };
 
         updateHashes();
@@ -127,19 +126,15 @@ const CreateEvidenceFormUpdate = () => {
         });
     }, []);
 
-    const handleNextStep = () => {
-        // Validate current step
-        if (currentStep === 1 && data.files.length === 0) {
-            toast.error('Please upload at least one evidence file');
-            return;
-        }
+    // ── Step navigation ───────────────────────────────────────────────────────
 
+    const handleNextStep = () => {
         if (currentStep === 1) {
-            // Check if all hashes are calculated
-            const allHashesCalculated = filesWithHash.every(
-                (f) => f.hash && !f.isCalculating,
-            );
-            if (!allHashesCalculated) {
+            if (data.files.length === 0) {
+                toast.error('Please upload at least one evidence file');
+                return;
+            }
+            if (filesWithHash.some((f) => f.isCalculating || !f.hash)) {
                 toast.error(
                     'Please wait for file hash calculation to complete',
                 );
@@ -148,7 +143,6 @@ const CreateEvidenceFormUpdate = () => {
         }
 
         if (currentStep === 2) {
-            // Validate metadata
             if (
                 !data.case_number ||
                 !data.title ||
@@ -163,9 +157,11 @@ const CreateEvidenceFormUpdate = () => {
         setCurrentStep((prev) => prev + 1);
     };
 
-    const handlePrevStep = () => {
-        setCurrentStep((prev) => prev - 1);
-    };
+    const handlePrevStep = () => setCurrentStep((prev) => prev - 1);
+
+    // ── Submit ────────────────────────────────────────────────────────────────
+    // Following the Inertia docs pattern: just call post() with the route.
+    // Inertia detects File objects in `data` and sends multipart/form-data.
 
     const submit = (e: React.FormEvent) => {
         e.preventDefault();
@@ -175,44 +171,12 @@ const CreateEvidenceFormUpdate = () => {
             return;
         }
 
-        // Check if all hashes are calculated
-        const allHashesCalculated = filesWithHash.every(
-            (f) => f.hash && !f.isCalculating,
-        );
-        if (!allHashesCalculated) {
+        if (filesWithHash.some((f) => f.isCalculating || !f.hash)) {
             toast.error('File hashes are still being calculated. Please wait.');
             return;
         }
 
-        // Create FormData with file hashes
-        const formData = new FormData();
-
-        // Add files with their hashes
-        data.files.forEach((file, index) => {
-            formData.append(`files[${index}]`, file);
-            const fileHash =
-                filesWithHash.find((f) => f.file === file)?.hash || '';
-            formData.append(`file_hashes[${index}]`, fileHash);
-        });
-
-        // Add other fields
-        formData.append('case_number', data.case_number);
-        formData.append('title', data.title);
-        formData.append('description', data.description);
-        formData.append('category', data.category);
-        formData.append('collected_date', data.collected_date);
-        formData.append('collected_location', data.collected_location);
-        formData.append('collected_by', data.collected_by);
-
-        if (data.evidence_number) {
-            formData.append('evidence_number', data.evidence_number);
-        }
-
-        formData.append('metadata', JSON.stringify(data.metadata));
-
-        post(route('evidence.store'), {
-            data: formData,
-            forceFormData: true,
+        post(evidence.store(), {
             preserveScroll: true,
             onSuccess: () => {
                 toast.success('Evidence uploaded and registered successfully!');
@@ -228,9 +192,11 @@ const CreateEvidenceFormUpdate = () => {
         });
     };
 
+    // ── Render ────────────────────────────────────────────────────────────────
+
     return (
         <form onSubmit={submit} className="space-y-6">
-            {/* STEP 1: FILE SELECTION */}
+            {/* ── STEP 1: FILE SELECTION ── */}
             {currentStep === 1 && (
                 <div className="space-y-6">
                     <div className="card-elevated rounded-xl border border-border p-6">
@@ -247,7 +213,7 @@ const CreateEvidenceFormUpdate = () => {
                         <FileUpload
                             multiple
                             maxFiles={5}
-                            maxSize={2 * 1024 * 1024 * 1024} // 2GB
+                            maxSize={2 * 1024 * 1024 * 1024}
                             value={data.files}
                             onValueChange={(files) => setData('files', files)}
                             onFileReject={onFileReject}
@@ -264,7 +230,6 @@ const CreateEvidenceFormUpdate = () => {
                                     <p className="mb-4 text-sm text-muted-foreground">
                                         or click to browse your computer
                                     </p>
-
                                     <FileUploadTrigger asChild>
                                         <Button
                                             type="button"
@@ -274,7 +239,6 @@ const CreateEvidenceFormUpdate = () => {
                                             Select Files
                                         </Button>
                                     </FileUploadTrigger>
-
                                     <p className="mt-4 text-xs text-muted-foreground">
                                         Supported formats: PDF, DOC, JPG, PNG,
                                         MP4, DD, E01, RAW
@@ -283,40 +247,32 @@ const CreateEvidenceFormUpdate = () => {
                             </FileUploadDropzone>
 
                             <FileUploadList>
-                                {data.files.map((file, index) => {
-                                    const fileWithHash = filesWithHash.find(
-                                        (f) => f.file === file,
-                                    );
-                                    return (
-                                        <FileUploadItem
-                                            key={index}
-                                            value={file}
-                                        >
-                                            <FileUploadItemPreview />
-                                            <FileUploadItemMetadata />
-                                            <FileUploadItemDelete asChild>
-                                                <Button
-                                                    type="button"
-                                                    variant="ghost"
-                                                    size="icon"
-                                                    className="size-7"
-                                                >
-                                                    <X className="size-4" />
-                                                </Button>
-                                            </FileUploadItemDelete>
-                                        </FileUploadItem>
-                                    );
-                                })}
+                                {data.files.map((file, index) => (
+                                    <FileUploadItem key={index} value={file}>
+                                        <FileUploadItemPreview />
+                                        <FileUploadItemMetadata />
+                                        <FileUploadItemDelete asChild>
+                                            <Button
+                                                type="button"
+                                                variant="ghost"
+                                                size="icon"
+                                                className="size-7"
+                                            >
+                                                <X className="size-4" />
+                                            </Button>
+                                        </FileUploadItemDelete>
+                                    </FileUploadItem>
+                                ))}
                             </FileUploadList>
                         </FileUpload>
 
-                        {/* Hash Calculation Status */}
+                        {/* Hash status */}
                         {filesWithHash.length > 0 && (
                             <div className="mt-6 space-y-3">
                                 <h4 className="text-sm font-semibold text-foreground">
                                     File Integrity Hashes (SHA-256)
                                 </h4>
-                                {filesWithHash.map((fileWithHash, index) => (
+                                {filesWithHash.map((fwh, index) => (
                                     <div
                                         key={index}
                                         className="rounded-lg border border-border bg-muted/30 p-3"
@@ -324,23 +280,21 @@ const CreateEvidenceFormUpdate = () => {
                                         <div className="flex items-start justify-between gap-3">
                                             <div className="min-w-0 flex-1">
                                                 <p className="truncate text-sm font-medium text-foreground">
-                                                    {fileWithHash.file.name}
+                                                    {fwh.file.name}
                                                 </p>
-                                                {fileWithHash.isCalculating ? (
+                                                {fwh.isCalculating ? (
                                                     <div className="mt-2 flex items-center gap-2">
                                                         <div className="h-4 w-4 animate-spin rounded-full border-2 border-primary border-t-transparent" />
                                                         <span className="text-xs text-muted-foreground">
                                                             Calculating hash...
                                                         </span>
                                                     </div>
-                                                ) : fileWithHash.hash ? (
+                                                ) : fwh.hash ? (
                                                     <div className="mt-2 space-y-1">
                                                         <div className="flex items-center gap-2">
                                                             <Hash className="h-3 w-3 text-primary" />
                                                             <span className="font-mono text-xs break-all text-muted-foreground">
-                                                                {
-                                                                    fileWithHash.hash
-                                                                }
+                                                                {fwh.hash}
                                                             </span>
                                                         </div>
                                                         <div className="flex items-center gap-1 text-xs text-primary">
@@ -374,7 +328,7 @@ const CreateEvidenceFormUpdate = () => {
                 </div>
             )}
 
-            {/* STEP 2: METADATA */}
+            {/* ── STEP 2: METADATA ── */}
             {currentStep === 2 && (
                 <div className="space-y-6">
                     <div className="card-elevated rounded-xl border border-border p-6">
@@ -593,12 +547,9 @@ const CreateEvidenceFormUpdate = () => {
                                 </Label>
                                 <Input
                                     id="device_info"
-                                    value={data.metadata.device_info}
+                                    value={data.device_info}
                                     onChange={(e) =>
-                                        setData('metadata', {
-                                            ...data.metadata,
-                                            device_info: e.target.value,
-                                        })
+                                        setData('device_info', e.target.value)
                                     }
                                     placeholder="e.g., iPhone 12, Samsung Galaxy S21"
                                 />
@@ -610,12 +561,9 @@ const CreateEvidenceFormUpdate = () => {
                                 </Label>
                                 <Textarea
                                     id="notes"
-                                    value={data.metadata.notes}
+                                    value={data.notes}
                                     onChange={(e) =>
-                                        setData('metadata', {
-                                            ...data.metadata,
-                                            notes: e.target.value,
-                                        })
+                                        setData('notes', e.target.value)
                                     }
                                     placeholder="Any additional information"
                                     rows={3}
@@ -639,7 +587,7 @@ const CreateEvidenceFormUpdate = () => {
                 </div>
             )}
 
-            {/* STEP 3: REVIEW & SUBMIT */}
+            {/* ── STEP 3: REVIEW & SUBMIT ── */}
             {currentStep === 3 && (
                 <div className="space-y-6">
                     <div className="card-elevated rounded-xl border border-border p-6">
@@ -660,36 +608,26 @@ const CreateEvidenceFormUpdate = () => {
                                     Files ({data.files.length})
                                 </h4>
                                 <div className="space-y-2">
-                                    {filesWithHash.map(
-                                        (fileWithHash, index) => (
-                                            <div
-                                                key={index}
-                                                className="text-sm"
-                                            >
-                                                <div className="flex justify-between">
-                                                    <span className="text-muted-foreground">
-                                                        {fileWithHash.file.name}
-                                                    </span>
-                                                    <span className="font-mono text-foreground">
-                                                        {(
-                                                            fileWithHash.file
-                                                                .size /
-                                                            1024 /
-                                                            1024
-                                                        ).toFixed(2)}{' '}
-                                                        MB
-                                                    </span>
-                                                </div>
-                                                <p className="font-mono text-xs break-all text-muted-foreground">
-                                                    {fileWithHash.hash.substring(
-                                                        0,
-                                                        16,
-                                                    )}
-                                                    ...
-                                                </p>
+                                    {filesWithHash.map((fwh, index) => (
+                                        <div key={index} className="text-sm">
+                                            <div className="flex justify-between">
+                                                <span className="text-muted-foreground">
+                                                    {fwh.file.name}
+                                                </span>
+                                                <span className="font-mono text-foreground">
+                                                    {(
+                                                        fwh.file.size /
+                                                        1024 /
+                                                        1024
+                                                    ).toFixed(2)}{' '}
+                                                    MB
+                                                </span>
                                             </div>
-                                        ),
-                                    )}
+                                            <p className="font-mono text-xs break-all text-muted-foreground">
+                                                {fwh.hash.substring(0, 16)}...
+                                            </p>
+                                        </div>
+                                    ))}
                                 </div>
                             </div>
 
@@ -816,7 +754,7 @@ const CreateEvidenceFormUpdate = () => {
                             </div>
                         </div>
 
-                        {/* Upload Progress */}
+                        {/* Upload Progress — same pattern as Inertia docs */}
                         {progress && (
                             <div className="mt-4 space-y-2">
                                 <div className="flex items-center justify-between text-sm">

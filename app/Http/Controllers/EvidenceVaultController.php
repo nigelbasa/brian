@@ -38,40 +38,35 @@ class EvidenceVaultController extends Controller
      */
     public function store(CreateEvidenceRequest $request)
     {
+        $data = $request->validated();
+        dd($data);
         try {
             DB::beginTransaction();
 
-            // Auto-generate evidence number if not provided
             $evidenceNumber = $request->input('evidence_number')
                 ?: $this->generateEvidenceNumber($request->input('case_number'));
 
-            // Persist all uploaded files and collect their storage paths + hashes
+            // Store each file
             $fileRecords = [];
             foreach ($request->file('files') as $index => $file) {
-                $hash      = $request->input("file_hashes.{$index}");
-                $directory = "evidence/{$evidenceNumber}";
-                $path      = $file->store($directory, 'private'); // stored privately
+                $path = $file->store("evidence/{$evidenceNumber}", 'private');
 
                 $fileRecords[] = [
                     'original_name' => $file->getClientOriginalName(),
                     'stored_path'   => $path,
                     'mime_type'     => $file->getMimeType(),
                     'size'          => $file->getSize(),
-                    'sha256_hash'   => $hash,
+                    'sha256_hash'   => $request->input("file_hashes.{$index}"),
                 ];
             }
 
-            // Decode optional metadata (already decoded via passedValidation())
-            $metadata = array_merge(
-                [
-                    'device_info'    => '',
-                    'hash_algorithm' => 'SHA-256',
-                    'notes'          => '',
-                ],
-                is_array($request->input('metadata')) ? $request->input('metadata') : [],
-            );
+            // Reassemble metadata from flat fields
+            $metadata = [
+                'device_info'    => $request->input('device_info', ''),
+                'hash_algorithm' => 'SHA-256',
+                'notes'          => $request->input('notes', ''),
+            ];
 
-            // Create the evidence record
             $evidence = Evidence::create([
                 'case_number'         => $request->input('case_number'),
                 'evidence_number'     => $evidenceNumber,
@@ -81,14 +76,13 @@ class EvidenceVaultController extends Controller
                 'collected_date'      => $request->input('collected_date'),
                 'collected_location'  => $request->input('collected_location'),
                 'collected_by'        => $request->input('collected_by'),
-                'files'               => $fileRecords,        // cast as JSON in the model
-                'metadata'            => $metadata,           // cast as JSON in the model
+                'files'               => $fileRecords,
+                'metadata'            => $metadata,
                 'uploaded_by'         => auth()->id(),
-                'status'              => 'pending_blockchain', // awaiting on-chain registration
+                'status'              => 'pending_blockchain',
             ]);
 
-            // TODO: Dispatch a job to register the evidence hash on the blockchain.
-            // Example: RegisterEvidenceOnBlockchain::dispatch($evidence);
+            // TODO: RegisterEvidenceOnBlockchain::dispatch($evidence);
 
             DB::commit();
 
@@ -98,14 +92,9 @@ class EvidenceVaultController extends Controller
 
         } catch (\Throwable $e) {
             DB::rollBack();
-            Log::error('Evidence upload failed', [
-                'error'   => $e->getMessage(),
-                'user_id' => auth()->id(),
-            ]);
+            Log::error('Evidence upload failed', ['error' => $e->getMessage(), 'user_id' => auth()->id()]);
 
-            return back()
-                ->withInput()
-                ->withErrors(['general' => 'Failed to upload evidence. Please try again.']);
+            return back()->withInput()->withErrors(['general' => 'Failed to upload evidence. Please try again.']);
         }
     }
 

@@ -12,33 +12,23 @@ Route::get('/', function () {
     ]);
 })->name('home');
 
-Route::get('dashboard', function () {
-    return Inertia::render('dashboard');
-})->middleware(['auth', 'verified'])->name('dashboard');
-
-Route::get('audit-trail', function () {
-    return Inertia::render('audit/index');
-})->middleware(['auth', 'verified'])->name('audit-trail');
-
-Route::get('chain-of-custody', function () {
-    return Inertia::render('chain-of-custody/index');
-})->middleware(['auth', 'verified'])->name('chain-of-custody');
-
-Route::get('users', function () {
-    return Inertia::render('users/index');
-})->middleware(['auth', 'verified'])->name('users');
-
-Route::get('access-control', function () {
-    return Inertia::render('access-control/index');
-})->middleware(['auth', 'verified'])->name('access-control');
-
 Route::middleware(['auth', 'verified'])->group(function () {
 
-    // Only admins and super-admins can access these resources
-   Route::resource('evidence-vault', EvidenceVaultController::class);
-   Route::resource('blockchain', BlockchainController::class);
+    Route::get('dashboard', fn () => Inertia::render('dashboard'))->name('dashboard');
+    Route::get('audit-trail', fn () => Inertia::render('audit/index'))->name('audit-trail');
+    Route::get('chain-of-custody', fn () => Inertia::render('chain-of-custody/index'))->name('chain-of-custody');
+    Route::get('users', fn () => Inertia::render('users/index'))->name('users');
+    Route::get('access-control', fn () => Inertia::render('access-control/index'))->name('access-control');
 
-   Route::get('/evidence-verify',[EvidenceVaultController::class,'verify'])->name('evidence.verify');
+    // Evidence — route names: evidence.index, evidence.store, evidence.show, etc.
+    Route::resource('evidence-vault', EvidenceVaultController::class)
+        ->names('evidence');
+
+    Route::get('evidence-verify', [EvidenceVaultController::class, 'verify'])
+        ->name('evidence.verify');
+
+    // Blockchain — route names: blockchain.index, blockchain.store, etc.
+    Route::resource('blockchain', BlockchainController::class);
 });
 
 require __DIR__.'/settings.php';
