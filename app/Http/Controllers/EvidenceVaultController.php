@@ -38,8 +38,8 @@ class EvidenceVaultController extends Controller
      */
     public function store(CreateEvidenceRequest $request)
     {
-        $data = $request->validated();
-        dd($data);
+       /*  $data = $request->validated();
+        dd($data); */
         try {
             DB::beginTransaction();
 
@@ -94,7 +94,7 @@ class EvidenceVaultController extends Controller
             DB::rollBack();
             Log::error('Evidence upload failed', ['error' => $e->getMessage(), 'user_id' => auth()->id()]);
 
-            return back()->withInput()->withErrors(['general' => 'Failed to upload evidence. Please try again.']);
+            return back()->withInput()->withErrors(['general' => 'Failed to upload evidence. Please try again.'. $e->getMessage()]);
         }
     }
 
