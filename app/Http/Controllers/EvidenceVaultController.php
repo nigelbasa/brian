@@ -4,25 +4,22 @@ namespace App\Http\Controllers;
 
 use App\Http\Requests\CreateEvidenceRequest;
 use App\Models\Evidence;
+use App\Services\BlockchainService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Str;
 
 class EvidenceVaultController extends Controller
 {
-    /**
-     * Display a listing of the resource.
-     */
+    public function __construct(private BlockchainService $blockchain) {}
+
     public function index()
     {
-        return inertia('evidence/index');
+        return inertia('evidence/index',[
+            'evidenceItems' => Evidence::latest()->paginate(10),
+        ]);
     }
 
-    /**
-     * Show the form for creating a new resource.
-     */
     public function create()
     {
         return inertia('evidence/create');
@@ -33,23 +30,18 @@ class EvidenceVaultController extends Controller
         return inertia('evidence/verify');
     }
 
-    /**
-     * Store a newly created resource in storage.
-     */
     public function store(CreateEvidenceRequest $request)
     {
-       /*  $data = $request->validated();
-        dd($data); */
         try {
             DB::beginTransaction();
 
             $evidenceNumber = $request->input('evidence_number')
                 ?: $this->generateEvidenceNumber($request->input('case_number'));
 
-            // Store each file
+            // 1. Store each file
             $fileRecords = [];
             foreach ($request->file('files') as $index => $file) {
-                $path = $file->store("evidence/{$evidenceNumber}", 'private');
+                $path = $file->store("evidence/{$evidenceNumber}", 'local');
 
                 $fileRecords[] = [
                     'original_name' => $file->getClientOriginalName(),
@@ -60,85 +52,78 @@ class EvidenceVaultController extends Controller
                 ];
             }
 
-            // Reassemble metadata from flat fields
+            // 2. Reassemble metadata
             $metadata = [
                 'device_info'    => $request->input('device_info', ''),
                 'hash_algorithm' => 'SHA-256',
                 'notes'          => $request->input('notes', ''),
             ];
 
+            // 3. Save to database
             $evidence = Evidence::create([
-                'case_number'         => $request->input('case_number'),
-                'evidence_number'     => $evidenceNumber,
-                'title'               => $request->input('title'),
-                'description'         => $request->input('description'),
-                'category'            => $request->input('category'),
-                'collected_date'      => $request->input('collected_date'),
-                'collected_location'  => $request->input('collected_location'),
-                'collected_by'        => $request->input('collected_by'),
-                'files'               => $fileRecords,
-                'metadata'            => $metadata,
-                'uploaded_by'         => auth()->id(),
-                'status'              => 'pending_blockchain',
+                'case_number'        => $request->input('case_number'),
+                'evidence_number'    => $evidenceNumber,
+                'title'              => $request->input('title'),
+                'description'        => $request->input('description'),
+                'category'           => $request->input('category'),
+                'collected_date'     => $request->input('collected_date'),
+                'collected_location' => $request->input('collected_location'),
+                'collected_by'       => $request->input('collected_by'),
+                'files'              => $fileRecords,
+                'metadata'           => $metadata,
+                'uploaded_by'        => auth()->id(),
+                'status'             => Evidence::STATUS_PENDING_BLOCKCHAIN,
             ]);
 
-            // TODO: RegisterEvidenceOnBlockchain::dispatch($evidence);
+            // 4. Register on blockchain synchronously
+            $txHash = $this->blockchain->registerEvidence($evidence);
+
+            // 5. Mark as registered with tx hash
+            $evidence->markAsRegistered($txHash);
 
             DB::commit();
-
+dd($evidence);
             return redirect()
-                ->route('evidence.show', $evidence)
-                ->with('success', 'Evidence uploaded and registered successfully!');
+                ->route('evidence-vault.show', $evidence)
+                ->with('success', 'Evidence uploaded and registered on the blockchain!');
 
         } catch (\Throwable $e) {
             DB::rollBack();
-            Log::error('Evidence upload failed', ['error' => $e->getMessage(), 'user_id' => auth()->id()]);
+            Log::error('Evidence upload failed', [
+                'error'   => $e->getMessage(),
+                'trace'   => $e->getTraceAsString(),
+                'user_id' => auth()->id(),
+            ]);
 
-            return back()->withInput()->withErrors(['general' => 'Failed to upload evidence. Please try again.'. $e->getMessage()]);
+            return back()
+                ->withInput()
+                ->withErrors(['general' => 'Failed to upload evidence: ' . $e->getMessage()]);
         }
     }
 
-    /**
-     * Display the specified resource.
-     */
     public function show(Evidence $evidence)
     {
-        return inertia('evidence/show', compact('evidence'));
+        dd($evidence);
+        return inertia('evidence/show',[
+            'evidence' => $evidence->load('accessLogs', 'blockchainRecord'),
+        ]);
     }
 
-    /**
-     * Show the form for editing the specified resource.
-     */
     public function edit(Evidence $evidence)
     {
         return inertia('evidence/edit', compact('evidence'));
     }
 
-    /**
-     * Update the specified resource in storage.
-     */
     public function update(Request $request, Evidence $evidence)
     {
-        //
+        abort(403, 'Registered evidence cannot be modified.');
     }
 
-    /**
-     * Remove the specified resource from storage.
-     */
     public function destroy(Evidence $evidence)
     {
-        //
+        abort(403, 'Registered evidence cannot be deleted.');
     }
 
-    // -------------------------------------------------------------------------
-    // Helpers
-    // -------------------------------------------------------------------------
-
-    /**
-     * Generate a unique, human-readable evidence number.
-     * Pattern: EVD-{CASE_NUMBER}-{ZERO_PADDED_SEQUENCE}
-     * e.g. EVD-CR-2024-001-0001
-     */
     private function generateEvidenceNumber(string $caseNumber): string
     {
         $prefix = 'EVD-' . strtoupper($caseNumber);

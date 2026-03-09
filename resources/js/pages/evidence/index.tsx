@@ -1,19 +1,4 @@
 import { Head } from '@inertiajs/react';
-import { useState } from 'react';
-
-import AppLayout from '@/layouts/app-layout';
-import { dashboard } from '@/routes';
-import type { BreadcrumbItem } from '@/types';
-
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import {
-    Select,
-    SelectContent,
-    SelectItem,
-    SelectTrigger,
-    SelectValue,
-} from '@/components/ui/select';
 
 import {
     FileBox,
@@ -31,8 +16,22 @@ import {
     Image,
     HardDrive,
 } from 'lucide-react';
+import { useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import {
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from '@/components/ui/select';
 
+import AppLayout from '@/layouts/app-layout';
 import { cn } from '@/lib/utils';
+
+import { dashboard } from '@/routes';
+import type { BreadcrumbItem } from '@/types';
 
 /* -------------------------------------------------------------------------- */
 /*                                   TYPES                                    */
@@ -88,7 +87,7 @@ const statusConfig: Record<
     },
 };
 
-const evidenceItems: EvidenceItem[] = [
+/* const evidenceItems: EvidenceItem[] = [
     {
         id: 'EVD-2024-0892',
         name: 'Financial_Records_Q4.pdf',
@@ -156,12 +155,17 @@ const evidenceItems: EvidenceItem[] = [
         hash: '0xabcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890',
     },
 ];
-
+ */
 /* -------------------------------------------------------------------------- */
 /*                                 COMPONENT                                  */
 /* -------------------------------------------------------------------------- */
 
-export default function Dashboard() {
+export default function EvidenceVault({
+    evidenceItems,
+}: {
+    evidenceItems: EvidenceItem[];
+}) {
+    console.log(evidenceItems);
     const [viewMode, setViewMode] = useState<'grid' | 'list'>('list');
     const [searchQuery, setSearchQuery] = useState('');
 
