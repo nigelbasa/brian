@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Requests\CreateEvidenceRequest;
+use App\Http\Resources\EvidenceVaultResource;
 use App\Models\Evidence;
 use App\Services\BlockchainService;
 use Illuminate\Http\Request;
@@ -13,13 +14,36 @@ class EvidenceVaultController extends Controller
 {
     public function __construct(private BlockchainService $blockchain) {}
 
-    public function index()
+    public function index(Request $request)
     {
-        return inertia('evidence/index',[
-            'evidenceItems' => Evidence::latest()->paginate(10),
+        $search  = $request->input('search', '');
+        $perPage = 10;
+
+        $query = Evidence::with('uploader')->latest();
+
+        if (!empty($search)) {
+            $query->where(function ($q) use ($search) {
+                $q->where('evidence_number', 'like', '%' . $search . '%')
+                ->orWhere('case_number',   'like', '%' . $search . '%')
+                ->orWhere('title',         'like', '%' . $search . '%')
+                ->orWhere('collected_by',  'like', '%' . $search . '%');
+            });
+        }
+
+        $evidence = $query->paginate($perPage);
+
+        return inertia('evidence/index', [
+            'evidence' => [
+                'data'         => EvidenceVaultResource::collection($evidence->items()),
+                'current_page' => $evidence->currentPage(),
+                'per_page'     => $evidence->perPage(),
+                'total'        => $evidence->total(),
+                'last_page'    => $evidence->lastPage(),
+                'from'         => $evidence->firstItem() ?? 0,
+                'to'           => $evidence->lastItem()  ?? 0,
+            ],
         ]);
     }
-
     public function create()
     {
         return inertia('evidence/create');
@@ -82,9 +106,8 @@ class EvidenceVaultController extends Controller
             $evidence->markAsRegistered($txHash);
 
             DB::commit();
-dd($evidence);
             return redirect()
-                ->route('evidence-vault.show', $evidence)
+                ->route('evidence-vault.index')
                 ->with('success', 'Evidence uploaded and registered on the blockchain!');
 
         } catch (\Throwable $e) {
@@ -104,8 +127,8 @@ dd($evidence);
     public function show(Evidence $evidence)
     {
         dd($evidence);
-        return inertia('evidence/show',[
-            'evidence' => $evidence->load('accessLogs', 'blockchainRecord'),
+        return inertia('evidence/show', [
+            'evidence' => new EvidenceVaultResource($evidence->load('uploader')),
         ]);
     }
 

@@ -15,15 +15,13 @@ import {
     Calendar,
     Hash,
     FileBox,
-    Lock,
     Activity,
     MapPin,
 } from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import AppLayout from '@/layouts/app-layout';
-import { BreadcrumbItem } from '@/types';
+import type { BreadcrumbItem } from '@/types';
 import { toast } from 'sonner';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -55,11 +53,14 @@ interface Evidence {
     title: string;
     description: string;
     category: string;
+    category_label: string; // from EvidenceVaultResource accessor
     collected_date: string;
     collected_location: string;
     collected_by: string;
     files: FileRecord[];
     metadata: Metadata;
+    primary_hash: string | null; // from EvidenceVaultResource accessor
+    is_on_chain: boolean; // from EvidenceVaultResource accessor
     uploaded_by: number;
     uploader?: Uploader;
     status: 'pending_blockchain' | 'registered' | 'failed';
@@ -84,17 +85,6 @@ const categoryIcons: Record<string, typeof FileText> = {
     mobile_data: FileText,
     network_capture: FileText,
     other: FileText,
-};
-
-const categoryLabels: Record<string, string> = {
-    digital_image: 'Digital Image',
-    video: 'Video Recording',
-    document: 'Document',
-    audio: 'Audio Recording',
-    disk_image: 'Disk Image',
-    mobile_data: 'Mobile Device Data',
-    network_capture: 'Network Capture',
-    other: 'Other',
 };
 
 const statusConfig = {
@@ -130,7 +120,6 @@ const formatDate = (dateString: string): string =>
 // ── Component ─────────────────────────────────────────────────────────────────
 
 export default function EvidenceShow({ evidence }: Props) {
-    console.log(evidence);
     const breadcrumbs: BreadcrumbItem[] = [
         { title: 'Evidence Vault', href: '/evidence-vault' },
         { title: evidence.evidence_number, href: '#' },
@@ -150,7 +139,7 @@ export default function EvidenceShow({ evidence }: Props) {
         <AppLayout breadcrumbs={breadcrumbs}>
             <Head title={`Evidence ${evidence.evidence_number}`} />
 
-            <div className="space-y-6">
+            <div className="space-y-6 p-4">
                 {/* ── Header ── */}
                 <div className="flex items-center gap-4">
                     <Link href="/evidence-vault">
@@ -238,7 +227,7 @@ export default function EvidenceShow({ evidence }: Props) {
                                 <TabsTrigger value="blockchain">
                                     Blockchain
                                 </TabsTrigger>
-                                {evidence.metadata.notes && (
+                                {evidence.metadata?.notes && (
                                     <TabsTrigger value="notes">
                                         Notes
                                     </TabsTrigger>
@@ -248,14 +237,16 @@ export default function EvidenceShow({ evidence }: Props) {
                             {/* Details tab */}
                             <TabsContent value="details" className="mt-4">
                                 <div className="card-elevated space-y-5 rounded-xl border border-border p-6">
-                                    <div>
-                                        <h3 className="mb-2 text-sm font-semibold text-foreground">
-                                            Description
-                                        </h3>
-                                        <p className="text-sm leading-relaxed text-muted-foreground">
-                                            {evidence.description}
-                                        </p>
-                                    </div>
+                                    {evidence.description && (
+                                        <div>
+                                            <h3 className="mb-2 text-sm font-semibold text-foreground">
+                                                Description
+                                            </h3>
+                                            <p className="text-sm leading-relaxed text-muted-foreground">
+                                                {evidence.description}
+                                            </p>
+                                        </div>
+                                    )}
                                     <div className="grid grid-cols-2 gap-4">
                                         {[
                                             {
@@ -265,10 +256,7 @@ export default function EvidenceShow({ evidence }: Props) {
                                             },
                                             {
                                                 label: 'Category',
-                                                value:
-                                                    categoryLabels[
-                                                        evidence.category
-                                                    ] ?? evidence.category,
+                                                value: evidence.category_label,
                                                 icon: Shield,
                                             },
                                             {
@@ -312,7 +300,7 @@ export default function EvidenceShow({ evidence }: Props) {
                                             </div>
                                         ))}
                                     </div>
-                                    {evidence.metadata.device_info && (
+                                    {evidence.metadata?.device_info && (
                                         <div className="rounded-lg border border-border/50 bg-muted/30 p-3">
                                             <p className="mb-1 text-xs text-muted-foreground">
                                                 Device Information
@@ -406,7 +394,7 @@ export default function EvidenceShow({ evidence }: Props) {
                             </TabsContent>
 
                             {/* Notes tab */}
-                            {evidence.metadata.notes && (
+                            {evidence.metadata?.notes && (
                                 <TabsContent value="notes" className="mt-4">
                                     <div className="card-elevated rounded-xl border border-border p-6">
                                         <p className="text-sm leading-relaxed text-muted-foreground">
@@ -420,7 +408,7 @@ export default function EvidenceShow({ evidence }: Props) {
 
                     {/* ── Right Sidebar ── */}
                     <div className="space-y-6">
-                        {/* Integrity checks */}
+                        {/* Integrity checks — uses is_on_chain & primary_hash from resource */}
                         <div className="card-elevated rounded-xl border border-border p-5">
                             <h3 className="mb-4 text-sm font-semibold text-foreground">
                                 Integrity Checks
@@ -438,9 +426,12 @@ export default function EvidenceShow({ evidence }: Props) {
                                         ),
                                     },
                                     {
+                                        label: 'Primary Hash',
+                                        status: !!evidence.primary_hash,
+                                    },
+                                    {
                                         label: 'Blockchain Registered',
-                                        status:
-                                            evidence.status === 'registered',
+                                        status: evidence.is_on_chain,
                                     },
                                     {
                                         label: 'Transaction Hash',
@@ -464,7 +455,7 @@ export default function EvidenceShow({ evidence }: Props) {
                             </div>
                         </div>
 
-                        {/* Chain of custody timeline */}
+                        {/* Timeline */}
                         <div className="card-elevated rounded-xl border border-border p-5">
                             <h3 className="mb-4 text-sm font-semibold text-foreground">
                                 Timeline
@@ -532,7 +523,8 @@ export default function EvidenceShow({ evidence }: Props) {
                                         Hash Algorithm
                                     </span>
                                     <span className="font-mono font-medium text-foreground">
-                                        {evidence.metadata.hash_algorithm}
+                                        {evidence.metadata?.hash_algorithm ??
+                                            'SHA-256'}
                                     </span>
                                 </div>
                                 <div className="flex justify-between">

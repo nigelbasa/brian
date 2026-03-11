@@ -1,12 +1,17 @@
-import { Head } from '@inertiajs/react';
-
+import { Head, Link, router } from '@inertiajs/react';
 import {
-    FileBox,
+    ColumnDef,
+    ColumnFiltersState,
+    PaginationState,
+    SortingState,
+    VisibilityState,
+    flexRender,
+    getCoreRowModel,
+    useReactTable,
+} from '@tanstack/react-table';
+import {
+    ArrowUpDown,
     Search,
-    Filter,
-    Grid3X3,
-    List,
-    Download,
     Eye,
     CheckCircle2,
     Clock,
@@ -15,371 +20,419 @@ import {
     Video,
     Image,
     HardDrive,
+    Blocks,
+    FileBox,
 } from 'lucide-react';
-import { useState } from 'react';
+import * as React from 'react';
+
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
-    Select,
-    SelectContent,
-    SelectItem,
-    SelectTrigger,
-    SelectValue,
-} from '@/components/ui/select';
-
+    Table,
+    TableBody,
+    TableCell,
+    TableHead,
+    TableHeader,
+    TableRow,
+} from '@/components/ui/table';
 import AppLayout from '@/layouts/app-layout';
+import evidence from '@/routes/evidence';
 import { cn } from '@/lib/utils';
+import type { BreadcrumbItem, EvidenceItem, EvidenceVaultProps } from '@/types';
 
-import { dashboard } from '@/routes';
-import type { BreadcrumbItem } from '@/types';
+// ── Types ─────────────────────────────────────────────────────────────────────
 
-/* -------------------------------------------------------------------------- */
-/*                                   TYPES                                    */
-/* -------------------------------------------------------------------------- */
+// ── Helpers ───────────────────────────────────────────────────────────────────
 
-type EvidenceType = 'document' | 'video' | 'image' | 'disk';
-type EvidenceStatus = 'verified' | 'pending' | 'compromised';
-
-interface EvidenceItem {
-    id: string;
-    name: string;
-    type: EvidenceType;
-    status: EvidenceStatus;
-    size: string;
-    uploadedBy: string;
-    uploadDate: string;
-    caseNumber: string;
-    hash: string;
-}
-
-const breadcrumbs: BreadcrumbItem[] = [
-    {
-        title: 'Dashboard',
-        href: dashboard().url,
-    },
-];
-
-const typeIcons: Record<EvidenceType, any> = {
-    document: FileText,
+const categoryIcons: Record<string, React.ElementType> = {
+    digital_image: Image,
     video: Video,
-    image: Image,
-    disk: HardDrive,
+    document: FileText,
+    audio: FileText,
+    disk_image: HardDrive,
+    mobile_data: FileText,
+    network_capture: FileText,
+    other: FileText,
 };
 
-const statusConfig: Record<
-    EvidenceStatus,
-    { icon: any; label: string; className: string }
-> = {
-    verified: {
+const statusConfig = {
+    registered: {
         icon: CheckCircle2,
-        label: 'Verified',
-        className: 'status-verified',
+        label: 'Registered',
+        className:
+            'border-green-500/30 bg-green-500/10 text-green-600 dark:text-green-400',
     },
-    pending: {
+    pending_blockchain: {
         icon: Clock,
         label: 'Pending',
-        className: 'status-pending',
+        className:
+            'border-yellow-500/30 bg-yellow-500/10 text-yellow-600 dark:text-yellow-400',
     },
-    compromised: {
+    failed: {
         icon: AlertTriangle,
-        label: 'Compromised',
-        className: 'status-compromised',
+        label: 'Failed',
+        className:
+            'border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-400',
     },
 };
 
-/* const evidenceItems: EvidenceItem[] = [
+const formatBytes = (bytes: number): string => {
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+    return (bytes / 1024 / 1024).toFixed(2) + ' MB';
+};
+
+// ── Columns ───────────────────────────────────────────────────────────────────
+
+const columns: ColumnDef<EvidenceItem>[] = [
     {
-        id: 'EVD-2024-0892',
-        name: 'Financial_Records_Q4.pdf',
-        type: 'document',
-        status: 'verified',
-        size: '2.4 MB',
-        uploadedBy: 'John Doe',
-        uploadDate: '2024-01-15',
-        caseNumber: 'CASE-2024-0123',
-        hash: '0x7f83b1657ff1fc53b92dc18148a1d65dfc2d4b1fa3d677284addd200126d9069',
+        accessorKey: 'id',
+        header: '#',
+        cell: ({ row }) => (
+            <span className="text-muted-foreground">{row.index + 1}</span>
+        ),
     },
     {
-        id: 'EVD-2024-0891',
-        name: 'CCTV_Footage_Lobby.mp4',
-        type: 'video',
-        status: 'pending',
-        size: '456 MB',
-        uploadedBy: 'Jane Smith',
-        uploadDate: '2024-01-14',
-        caseNumber: 'CASE-2024-0123',
-        hash: '0x3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b',
+        accessorKey: 'evidence_number',
+        header: ({ column }) => (
+            <Button
+                variant="ghost"
+                onClick={() =>
+                    column.toggleSorting(column.getIsSorted() === 'asc')
+                }
+            >
+                Evidence #
+                <ArrowUpDown className="ml-2 h-4 w-4" />
+            </Button>
+        ),
+        cell: ({ row }) => (
+            <span className="font-mono text-sm font-medium">
+                {row.getValue('evidence_number')}
+            </span>
+        ),
     },
     {
-        id: 'EVD-2024-0890',
-        name: 'Crime_Scene_Photo_01.jpg',
-        type: 'image',
-        status: 'verified',
-        size: '8.2 MB',
-        uploadedBy: 'Mike Johnson',
-        uploadDate: '2024-01-13',
-        caseNumber: 'CASE-2024-0089',
-        hash: '0x8c14e45fceea167a5a36dedd4bea2543a347c66df5eb5a71b7df5c37bbc6f9f7',
+        accessorKey: 'title',
+        header: 'File Details',
+        cell: ({ row }) => {
+            const item = row.original;
+            const TypeIcon = categoryIcons[item.category] ?? FileText;
+            const file = item.files?.[0];
+            return (
+                <div className="flex items-center gap-3">
+                    <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg bg-primary/10">
+                        <TypeIcon className="h-5 w-5 text-primary" />
+                    </div>
+                    <div>
+                        <p className="font-medium text-foreground">
+                            {item.title}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                            {item.category_label}
+                            {file ? ` · ${formatBytes(file.size)}` : ''}
+                            {` · ${item.files.length} file${item.files.length !== 1 ? 's' : ''}`}
+                        </p>
+                    </div>
+                </div>
+            );
+        },
     },
     {
-        id: 'EVD-2024-0889',
-        name: 'Device_Image_iPhone12.dd',
-        type: 'disk',
-        status: 'compromised',
-        size: '64 GB',
-        uploadedBy: 'Sarah Williams',
-        uploadDate: '2024-01-12',
-        caseNumber: 'CASE-2024-0089',
-        hash: '0x1a2b3c4d5e6f7890abcdef1234567890abcdef1234567890abcdef1234567890',
+        accessorKey: 'case_number',
+        header: 'Case',
+        cell: ({ row }) => (
+            <span className="font-mono text-sm">
+                {row.getValue('case_number')}
+            </span>
+        ),
     },
     {
-        id: 'EVD-2024-0888',
-        name: 'Email_Thread_Evidence.eml',
-        type: 'document',
-        status: 'verified',
-        size: '124 KB',
-        uploadedBy: 'John Doe',
-        uploadDate: '2024-01-11',
-        caseNumber: 'CASE-2024-0078',
-        hash: '0x9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba',
+        accessorKey: 'collected_by',
+        header: 'Collected By',
+        cell: ({ row }) => (
+            <span className="text-sm">{row.getValue('collected_by')}</span>
+        ),
     },
     {
-        id: 'EVD-2024-0887',
-        name: 'Surveillance_Camera_2.mp4',
-        type: 'video',
-        status: 'verified',
-        size: '1.2 GB',
-        uploadedBy: 'Jane Smith',
-        uploadDate: '2024-01-10',
-        caseNumber: 'CASE-2024-0078',
-        hash: '0xabcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890',
+        accessorKey: 'status',
+        header: 'Status',
+        cell: ({ row }) => {
+            const status =
+                statusConfig[
+                    row.getValue('status') as keyof typeof statusConfig
+                ] ?? statusConfig.pending_blockchain;
+            const StatusIcon = status.icon;
+            return (
+                <span
+                    className={cn(
+                        'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium',
+                        status.className,
+                    )}
+                >
+                    <StatusIcon className="h-3.5 w-3.5" />
+                    {status.label}
+                </span>
+            );
+        },
+    },
+    {
+        accessorKey: 'blockchain_tx_hash',
+        header: 'Tx Hash',
+        cell: ({ row }) => {
+            const hash = row.getValue('blockchain_tx_hash') as string | null;
+            return hash ? (
+                <div className="flex items-center gap-1.5">
+                    <Blocks className="h-3.5 w-3.5 flex-shrink-0 text-primary" />
+                    <span className="font-mono text-[10px] text-muted-foreground">
+                        {hash.slice(0, 10)}...{hash.slice(-6)}
+                    </span>
+                </div>
+            ) : (
+                <span className="text-xs text-muted-foreground">—</span>
+            );
+        },
+    },
+    {
+        id: 'actions',
+        enableHiding: false,
+        cell: ({ row }) => (
+            <div className="flex items-center justify-end gap-2">
+                <Link href={evidence.show(row.original.id)}>
+                    <Button
+                        variant="outline"
+                        size="sm"
+                        className="cursor-pointer hover:border-primary"
+                    >
+                        <Eye className="mr-1.5 h-3.5 w-3.5" />
+                        View
+                    </Button>
+                </Link>
+            </div>
+        ),
     },
 ];
- */
-/* -------------------------------------------------------------------------- */
-/*                                 COMPONENT                                  */
-/* -------------------------------------------------------------------------- */
 
-export default function EvidenceVault({
-    evidenceItems,
-}: {
-    evidenceItems: EvidenceItem[];
-}) {
-    console.log(evidenceItems);
-    const [viewMode, setViewMode] = useState<'grid' | 'list'>('list');
-    const [searchQuery, setSearchQuery] = useState('');
+// ── Breadcrumbs ───────────────────────────────────────────────────────────────
+
+const breadcrumbs: BreadcrumbItem[] = [
+    { title: 'Evidence Vault', href: '/evidence-vault' },
+];
+
+// ── Component ─────────────────────────────────────────────────────────────────
+
+export default function EvidenceIndex({
+    evidence: evidenceData,
+}: EvidenceVaultProps) {
+    console.log(evidenceData);
+    const [sorting, setSorting] = React.useState<SortingState>([]);
+    const [columnFilters, setColumnFilters] =
+        React.useState<ColumnFiltersState>([]);
+    const [columnVisibility, setColumnVisibility] =
+        React.useState<VisibilityState>({});
+
+    const searchParams = new URLSearchParams(window.location.search);
+    const initialSearch = searchParams.get('search') || '';
+    const initialPage = parseInt(searchParams.get('page') || '1');
+
+    const [searchValue, setSearchValue] = React.useState(initialSearch);
+    const [pagination, setPagination] = React.useState<PaginationState>({
+        pageIndex: initialPage - 1,
+        pageSize: evidenceData.per_page,
+    });
+
+    const debounceRef = React.useRef<NodeJS.Timeout>();
+
+    React.useEffect(() => {
+        if (debounceRef.current) clearTimeout(debounceRef.current);
+
+        debounceRef.current = setTimeout(() => {
+            router.get(
+                window.location.pathname,
+                { search: searchValue, page: 1 },
+                {
+                    preserveState: true,
+                    preserveScroll: true,
+                    only: ['evidence'],
+                },
+            );
+            setPagination((prev) => ({ ...prev, pageIndex: 0 }));
+        }, 500);
+
+        return () => {
+            if (debounceRef.current) clearTimeout(debounceRef.current);
+        };
+    }, [searchValue]);
+
+    const table = useReactTable({
+        data: evidenceData.data,
+        columns,
+        pageCount: evidenceData.last_page,
+        state: { sorting, columnFilters, columnVisibility, pagination },
+        onSortingChange: setSorting,
+        onColumnFiltersChange: setColumnFilters,
+        onColumnVisibilityChange: setColumnVisibility,
+        onPaginationChange: setPagination,
+        getCoreRowModel: getCoreRowModel(),
+        manualPagination: true,
+        manualFiltering: true,
+        manualSorting: true,
+    });
+
+    const handlePageChange = (newPage: number) => {
+        router.get(
+            window.location.pathname,
+            { search: searchValue, page: newPage },
+            { preserveState: true, preserveScroll: true, only: ['evidence'] },
+        );
+    };
 
     return (
         <AppLayout breadcrumbs={breadcrumbs}>
-            <Head title="Dashboard" />
+            <Head title="Evidence Vault" />
 
             <div className="flex h-full flex-1 flex-col gap-4 overflow-x-auto rounded-xl p-4">
                 <div className="space-y-6">
                     {/* Header */}
                     <div className="flex items-center justify-between">
                         <div className="flex items-center gap-3">
-                            <div className="bg-evidence/10 border-evidence/20 flex h-12 w-12 items-center justify-center rounded-xl border">
-                                <FileBox className="text-evidence h-6 w-6" />
+                            <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-primary/20 bg-primary/10">
+                                <FileBox className="h-6 w-6 text-primary" />
                             </div>
                             <div>
                                 <h1 className="text-2xl font-bold">
                                     Evidence Vault
                                 </h1>
                                 <p className="text-sm text-muted-foreground">
-                                    Secure storage for all digital evidence
+                                    {evidenceData.total} records · Secure
+                                    blockchain-verified storage
                                 </p>
                             </div>
                         </div>
-
-                        <Button>
-                            <FileBox className="mr-2 h-4 w-4" />
-                            New Evidence
-                        </Button>
+                        <Link href={evidence.create()}>
+                            <Button>
+                                <FileBox className="mr-2 h-4 w-4" />
+                                New Evidence
+                            </Button>
+                        </Link>
                     </div>
 
-                    {/* Filters */}
-                    <div className="card-elevated rounded-xl border p-4">
-                        <div className="flex flex-wrap items-center gap-4">
-                            <div className="relative min-w-[200px] flex-1">
-                                <Search className="absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                                <Input
-                                    placeholder="Search evidence by ID, name, or hash..."
-                                    value={searchQuery}
-                                    onChange={(e) =>
-                                        setSearchQuery(e.target.value)
-                                    }
-                                    className="bg-muted/50 pl-9"
-                                />
-                            </div>
-
-                            <Select>
-                                <SelectTrigger className="w-[150px] bg-muted/50">
-                                    <SelectValue placeholder="Status" />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="all">
-                                        All Status
-                                    </SelectItem>
-                                    <SelectItem value="verified">
-                                        Verified
-                                    </SelectItem>
-                                    <SelectItem value="pending">
-                                        Pending
-                                    </SelectItem>
-                                    <SelectItem value="compromised">
-                                        Compromised
-                                    </SelectItem>
-                                </SelectContent>
-                            </Select>
-
-                            <Select>
-                                <SelectTrigger className="w-[150px] bg-muted/50">
-                                    <SelectValue placeholder="Type" />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="all">
-                                        All Types
-                                    </SelectItem>
-                                    <SelectItem value="document">
-                                        Document
-                                    </SelectItem>
-                                    <SelectItem value="video">Video</SelectItem>
-                                    <SelectItem value="image">Image</SelectItem>
-                                    <SelectItem value="disk">
-                                        Disk Image
-                                    </SelectItem>
-                                </SelectContent>
-                            </Select>
-
-                            <Button variant="outline" size="icon">
-                                <Filter className="h-4 w-4" />
-                            </Button>
-
-                            <div className="flex overflow-hidden rounded-lg border">
-                                <button
-                                    onClick={() => setViewMode('grid')}
-                                    className={cn(
-                                        'p-2',
-                                        viewMode === 'grid'
-                                            ? 'bg-primary text-primary-foreground'
-                                            : 'hover:bg-muted',
-                                    )}
-                                >
-                                    <Grid3X3 className="h-4 w-4" />
-                                </button>
-
-                                <button
-                                    onClick={() => setViewMode('list')}
-                                    className={cn(
-                                        'p-2',
-                                        viewMode === 'list'
-                                            ? 'bg-primary text-primary-foreground'
-                                            : 'hover:bg-muted',
-                                    )}
-                                >
-                                    <List className="h-4 w-4" />
-                                </button>
-                            </div>
+                    {/* Search */}
+                    <div className="flex w-full items-center gap-2 py-2 lg:w-1/3">
+                        <div className="relative flex-1">
+                            <Search className="absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                            <Input
+                                placeholder="Search by evidence #, case, title..."
+                                value={searchValue}
+                                onChange={(e) => setSearchValue(e.target.value)}
+                                className="pl-9"
+                            />
                         </div>
                     </div>
 
                     {/* Table */}
-                    <div className="card-elevated overflow-hidden rounded-xl border">
-                        <table className="w-full">
-                            <thead className="bg-muted/30">
-                                <tr>
-                                    {[
-                                        'Evidence ID',
-                                        'File Details',
-                                        'Case',
-                                        'Status',
-                                        'Hash',
-                                        'Actions',
-                                    ].map((h) => (
-                                        <th
-                                            key={h}
-                                            className="p-4 text-left text-xs font-semibold text-muted-foreground uppercase"
-                                        >
-                                            {h}
-                                        </th>
-                                    ))}
-                                </tr>
-                            </thead>
-
-                            <tbody className="divide-y">
-                                {evidenceItems.map((item) => {
-                                    const TypeIcon = typeIcons[item.type];
-                                    const status = statusConfig[item.status];
-                                    const StatusIcon = status.icon;
-
-                                    return (
-                                        <tr
-                                            key={item.id}
+                    <div className="rounded-md border">
+                        <Table>
+                            <TableHeader>
+                                {table.getHeaderGroups().map((headerGroup) => (
+                                    <TableRow key={headerGroup.id}>
+                                        {headerGroup.headers.map((header) => (
+                                            <TableHead key={header.id}>
+                                                {header.isPlaceholder
+                                                    ? null
+                                                    : flexRender(
+                                                          header.column
+                                                              .columnDef.header,
+                                                          header.getContext(),
+                                                      )}
+                                            </TableHead>
+                                        ))}
+                                    </TableRow>
+                                ))}
+                            </TableHeader>
+                            <TableBody>
+                                {table.getRowModel().rows?.length ? (
+                                    table.getRowModel().rows.map((row) => (
+                                        <TableRow
+                                            key={row.id}
                                             className="hover:bg-muted/20"
                                         >
-                                            <td className="p-4 font-mono text-sm">
-                                                {item.id}
-                                            </td>
+                                            {row
+                                                .getVisibleCells()
+                                                .map((cell) => (
+                                                    <TableCell key={cell.id}>
+                                                        {flexRender(
+                                                            cell.column
+                                                                .columnDef.cell,
+                                                            cell.getContext(),
+                                                        )}
+                                                    </TableCell>
+                                                ))}
+                                        </TableRow>
+                                    ))
+                                ) : (
+                                    <TableRow>
+                                        <TableCell
+                                            colSpan={columns.length}
+                                            className="h-24 text-center text-muted-foreground"
+                                        >
+                                            No evidence records found.
+                                        </TableCell>
+                                    </TableRow>
+                                )}
+                            </TableBody>
+                        </Table>
+                    </div>
 
-                                            <td className="p-4">
-                                                <div className="flex items-center gap-3">
-                                                    <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-muted">
-                                                        <TypeIcon className="h-5 w-5" />
-                                                    </div>
-                                                    <div>
-                                                        <p className="font-medium">
-                                                            {item.name}
-                                                        </p>
-                                                        <p className="text-xs text-muted-foreground">
-                                                            {item.size} •{' '}
-                                                            {item.uploadedBy} •{' '}
-                                                            {item.uploadDate}
-                                                        </p>
-                                                    </div>
-                                                </div>
-                                            </td>
-
-                                            <td className="p-4 font-mono text-sm">
-                                                {item.caseNumber}
-                                            </td>
-
-                                            <td className="p-4">
-                                                <span
-                                                    className={cn(
-                                                        'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs',
-                                                        status.className,
-                                                    )}
-                                                >
-                                                    <StatusIcon className="h-3.5 w-3.5" />
-                                                    {status.label}
-                                                </span>
-                                            </td>
-
-                                            <td className="p-4 text-[10px]">
-                                                {item.hash.slice(0, 20)}...
-                                            </td>
-
-                                            <td className="p-4">
-                                                <div className="flex justify-end gap-2">
-                                                    <Button
-                                                        variant="ghost"
-                                                        size="icon"
-                                                    >
-                                                        <Eye className="h-4 w-4" />
-                                                    </Button>
-                                                    <Button
-                                                        variant="ghost"
-                                                        size="icon"
-                                                    >
-                                                        <Download className="h-4 w-4" />
-                                                    </Button>
-                                                </div>
-                                            </td>
-                                        </tr>
-                                    );
-                                })}
-                            </tbody>
-                        </table>
+                    {/* Pagination */}
+                    <div className="flex items-center justify-between px-1 py-2">
+                        <div className="text-sm text-muted-foreground">
+                            Showing{' '}
+                            {evidenceData.data.length > 0
+                                ? (evidenceData.current_page - 1) *
+                                      evidenceData.per_page +
+                                  1
+                                : 0}{' '}
+                            to{' '}
+                            {Math.min(
+                                evidenceData.current_page *
+                                    evidenceData.per_page,
+                                evidenceData.total,
+                            )}{' '}
+                            of {evidenceData.total} results
+                        </div>
+                        <div className="flex items-center space-x-2">
+                            <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() =>
+                                    handlePageChange(
+                                        evidenceData.current_page - 1,
+                                    )
+                                }
+                                disabled={evidenceData.current_page === 1}
+                            >
+                                Previous
+                            </Button>
+                            <div className="text-sm">
+                                Page {evidenceData.current_page} of{' '}
+                                {evidenceData.last_page}
+                            </div>
+                            <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() =>
+                                    handlePageChange(
+                                        evidenceData.current_page + 1,
+                                    )
+                                }
+                                disabled={
+                                    evidenceData.current_page ===
+                                    evidenceData.last_page
+                                }
+                            >
+                                Next
+                            </Button>
+                        </div>
                     </div>
                 </div>
             </div>
