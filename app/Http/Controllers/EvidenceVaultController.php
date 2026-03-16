@@ -124,9 +124,9 @@ class EvidenceVaultController extends Controller
         }
     }
 
-    public function show(Evidence $evidence)
+    public function show(string $id)
     {
-        dd($evidence);
+        $evidence = Evidence::findOrFail($id);
         return inertia('evidence/show', [
             'evidence' => new EvidenceVaultResource($evidence->load('uploader')),
         ]);
