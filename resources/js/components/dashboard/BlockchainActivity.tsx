@@ -1,98 +1,84 @@
-import { Blocks, ArrowUpRight, ArrowDownRight, RefreshCw } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { Blocks, ArrowUpRight } from 'lucide-react';
 
-const transactions = [
-  {
-    id: "TX-8923847",
-    type: "upload",
-    description: "Evidence uploaded to blockchain",
-    blockNumber: 18234567,
-    timestamp: "12:45 PM",
-    gas: "0.0023 ETH",
-  },
-  {
-    id: "TX-8923846",
-    type: "verify",
-    description: "Evidence hash verified",
-    blockNumber: 18234566,
-    timestamp: "12:32 PM",
-    gas: "0.0012 ETH",
-  },
-  {
-    id: "TX-8923845",
-    type: "transfer",
-    description: "Custody transferred to Legal Dept",
-    blockNumber: 18234565,
-    timestamp: "11:58 AM",
-    gas: "0.0018 ETH",
-  },
-  {
-    id: "TX-8923844",
-    type: "upload",
-    description: "Evidence uploaded to blockchain",
-    blockNumber: 18234564,
-    timestamp: "11:23 AM",
-    gas: "0.0023 ETH",
-  },
-];
+interface ActivityItem {
+    evidence_number: string;
+    title: string;
+    blockchain_tx_hash: string;
+    blockchain_registered_at: string;
+}
 
-const typeConfig = {
-  upload: { icon: ArrowUpRight, color: "text-primary" },
-  verify: { icon: RefreshCw, color: "text-accent" },
-  transfer: { icon: ArrowDownRight, color: "text-audit" },
+interface Props {
+    items: ActivityItem[];
+}
+
+const timeAgo = (dateString: string): string => {
+    const diff = Date.now() - new Date(dateString).getTime();
+    const mins = Math.floor(diff / 60000);
+    const hours = Math.floor(mins / 60);
+    const days = Math.floor(hours / 24);
+    if (days > 0) return `${days}d ago`;
+    if (hours > 0) return `${hours}h ago`;
+    return `${mins}m ago`;
 };
 
-export function BlockchainActivity() {
-  return (
-    <div className="card-elevated rounded-xl border border-border animate-fade-up">
-      <div className="p-5 border-b border-border flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-lg bg-primary/10 flex items-center justify-center blockchain-glow">
-            <Blocks className="w-5 h-5 text-primary" />
-          </div>
-          <div>
-            <h3 className="font-semibold text-foreground">Blockchain Activity</h3>
-            <p className="text-xs text-muted-foreground">Recent transactions on the ledger</p>
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
-          <div className="w-2 h-2 rounded-full bg-primary animate-pulse" />
-          <span className="text-xs text-primary font-medium">Live</span>
-        </div>
-      </div>
-
-      <div className="p-4 space-y-3">
-        {transactions.map((tx) => {
-          const config = typeConfig[tx.type as keyof typeof typeConfig];
-          const Icon = config.icon;
-
-          return (
-            <div
-              key={tx.id}
-              className="flex items-center gap-3 p-3 rounded-lg bg-muted/30 hover:bg-muted/50 transition-colors"
-            >
-              <div className={cn(
-                "w-8 h-8 rounded-lg flex items-center justify-center bg-muted",
-                config.color
-              )}>
-                <Icon className="w-4 h-4" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <p className="text-sm font-medium text-foreground truncate">
-                  {tx.description}
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  Block #{tx.blockNumber.toLocaleString()}
-                </p>
-              </div>
-              <div className="text-right">
-                <p className="text-xs font-mono text-muted-foreground">{tx.id}</p>
-                <p className="text-xs text-muted-foreground">{tx.timestamp}</p>
-              </div>
+export function BlockchainActivity({ items }: Props) {
+    return (
+        <div className="card-elevated animate-fade-up rounded-xl border border-border">
+            <div className="flex items-center justify-between border-b border-border p-5">
+                <div className="flex items-center gap-3">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10">
+                        <Blocks className="h-5 w-5 text-primary" />
+                    </div>
+                    <div>
+                        <h3 className="font-semibold text-foreground">
+                            Blockchain Activity
+                        </h3>
+                        <p className="text-xs text-muted-foreground">
+                            Recent transactions on the ledger
+                        </p>
+                    </div>
+                </div>
+                <div className="flex items-center gap-2">
+                    <div className="h-2 w-2 animate-pulse rounded-full bg-primary" />
+                    <span className="text-xs font-medium text-primary">
+                        Live
+                    </span>
+                </div>
             </div>
-          );
-        })}
-      </div>
-    </div>
-  );
+
+            <div className="space-y-3 p-4">
+                {items.length === 0 && (
+                    <p className="py-4 text-center text-sm text-muted-foreground">
+                        No blockchain transactions yet.
+                    </p>
+                )}
+                {items.map((tx) => (
+                    <div
+                        key={tx.blockchain_tx_hash}
+                        className="flex items-center gap-3 rounded-lg bg-muted/30 p-3 transition-colors hover:bg-muted/50"
+                    >
+                        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                            <ArrowUpRight className="h-4 w-4" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-medium text-foreground">
+                                {tx.title}
+                            </p>
+                            <p className="font-mono text-xs text-muted-foreground">
+                                {tx.blockchain_tx_hash.slice(0, 18)}...
+                            </p>
+                        </div>
+                        <div className="flex-shrink-0 text-right">
+                            <p className="font-mono text-xs text-muted-foreground">
+                                {tx.evidence_number}
+                            </p>
+                            <p className="text-xs text-muted-foreground">
+                                {timeAgo(tx.blockchain_registered_at)}
+                            </p>
+                        </div>
+                    </div>
+                ))}
+            </div>
+        </div>
+    );
 }

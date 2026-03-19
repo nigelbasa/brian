@@ -1,83 +1,146 @@
-import { Shield, CheckCircle2, AlertTriangle, XCircle } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { Shield, CheckCircle2, AlertTriangle, XCircle } from 'lucide-react';
+import { cn } from '@/lib/utils';
 
-const securityMetrics = [
-  {
-    label: "Evidence Integrity",
-    value: 98.7,
-    status: "excellent",
-  },
-  {
-    label: "Access Compliance",
-    value: 100,
-    status: "excellent",
-  },
-  {
-    label: "Blockchain Sync",
-    value: 99.9,
-    status: "excellent",
-  },
-  {
-    label: "Pending Reviews",
-    value: 3,
-    status: "warning",
-    isCount: true,
-  },
-];
+interface Stats {
+    total_evidence: number;
+    verified_evidence: number;
+    pending_evidence: number;
+    failed_evidence: number;
+    verification_rate: number;
+    total_transactions: number;
+}
 
-const statusConfig = {
-  excellent: { color: "bg-primary", icon: CheckCircle2 },
-  warning: { color: "bg-pending", icon: AlertTriangle },
-  critical: { color: "bg-compromised", icon: XCircle },
-};
+interface Props {
+    stats: Stats;
+}
 
-export function SecurityOverview() {
-  return (
-    <div className="card-elevated rounded-xl border border-border animate-fade-up">
-      <div className="p-5 border-b border-border flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-lg bg-primary/10 flex items-center justify-center">
-            <Shield className="w-5 h-5 text-primary" />
-          </div>
-          <div>
-            <h3 className="font-semibold text-foreground">Security Overview</h3>
-            <p className="text-xs text-muted-foreground">System health & compliance</p>
-          </div>
-        </div>
-        <span className="px-2 py-1 bg-primary/10 text-primary text-xs font-medium rounded-lg border border-primary/20">
-          All Systems Nominal
-        </span>
-      </div>
+export function SecurityOverview({ stats }: Props) {
+    const allGood = stats.pending_evidence === 0 && stats.failed_evidence === 0;
 
-      <div className="p-5 space-y-4">
-        {securityMetrics.map((metric) => {
-          const config = statusConfig[metric.status as keyof typeof statusConfig];
+    const metrics = [
+        {
+            label: 'Evidence Integrity',
+            value: stats.verification_rate,
+            status:
+                stats.verification_rate >= 95
+                    ? 'excellent'
+                    : stats.verification_rate >= 80
+                      ? 'warning'
+                      : 'critical',
+            isCount: false,
+        },
+        {
+            label: 'Blockchain Sync',
+            value:
+                stats.total_evidence > 0
+                    ? Math.round(
+                          (stats.total_transactions / stats.total_evidence) *
+                              100,
+                      )
+                    : 100,
+            status: 'excellent' as const,
+            isCount: false,
+        },
+        {
+            label: 'Pending Registration',
+            value: stats.pending_evidence,
+            status:
+                stats.pending_evidence === 0
+                    ? 'excellent'
+                    : ('warning' as const),
+            isCount: true,
+        },
+        {
+            label: 'Failed Registrations',
+            value: stats.failed_evidence,
+            status:
+                stats.failed_evidence === 0
+                    ? 'excellent'
+                    : ('critical' as const),
+            isCount: true,
+        },
+    ];
 
-          return (
-            <div key={metric.label} className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-sm text-muted-foreground">{metric.label}</span>
-                <span className={cn(
-                  "text-sm font-semibold",
-                  metric.status === "excellent" && "text-primary",
-                  metric.status === "warning" && "text-pending",
-                  metric.status === "critical" && "text-compromised"
-                )}>
-                  {metric.isCount ? metric.value : `${metric.value}%`}
-                </span>
-              </div>
-              {!metric.isCount && (
-                <div className="h-2 bg-muted rounded-full overflow-hidden">
-                  <div
-                    className={cn("h-full rounded-full transition-all duration-500", config.color)}
-                    style={{ width: `${metric.value}%` }}
-                  />
+    const statusConfig = {
+        excellent: { color: 'bg-primary', icon: CheckCircle2 },
+        warning: { color: 'bg-yellow-500', icon: AlertTriangle },
+        critical: { color: 'bg-red-500', icon: XCircle },
+    };
+
+    return (
+        <div className="card-elevated animate-fade-up rounded-xl border border-border">
+            <div className="flex items-center justify-between border-b border-border p-5">
+                <div className="flex items-center gap-3">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10">
+                        <Shield className="h-5 w-5 text-primary" />
+                    </div>
+                    <div>
+                        <h3 className="font-semibold text-foreground">
+                            Security Overview
+                        </h3>
+                        <p className="text-xs text-muted-foreground">
+                            System health & compliance
+                        </p>
+                    </div>
                 </div>
-              )}
+                <span
+                    className={cn(
+                        'rounded-lg border px-2 py-1 text-xs font-medium',
+                        allGood
+                            ? 'border-primary/20 bg-primary/10 text-primary'
+                            : 'border-yellow-500/20 bg-yellow-500/10 text-yellow-600',
+                    )}
+                >
+                    {allGood ? 'All Systems Nominal' : 'Needs Attention'}
+                </span>
             </div>
-          );
-        })}
-      </div>
-    </div>
-  );
+
+            <div className="space-y-4 p-5">
+                {metrics.map((metric) => {
+                    const config =
+                        statusConfig[
+                            metric.status as keyof typeof statusConfig
+                        ];
+
+                    return (
+                        <div key={metric.label} className="space-y-2">
+                            <div className="flex items-center justify-between">
+                                <span className="text-sm text-muted-foreground">
+                                    {metric.label}
+                                </span>
+                                <span
+                                    className={cn(
+                                        'text-sm font-semibold',
+                                        metric.status === 'excellent' &&
+                                            'text-primary',
+                                        metric.status === 'warning' &&
+                                            'text-yellow-600 dark:text-yellow-400',
+                                        metric.status === 'critical' &&
+                                            'text-red-600 dark:text-red-400',
+                                    )}
+                                >
+                                    {metric.isCount
+                                        ? metric.value
+                                        : `${metric.value}%`}
+                                </span>
+                            </div>
+                            {!metric.isCount && (
+                                <div className="h-2 overflow-hidden rounded-full bg-muted">
+                                    <div
+                                        className={cn(
+                                            'h-full rounded-full transition-all duration-500',
+                                            config.color,
+                                        )}
+                                        style={{
+                                            width: `${Math.min(metric.value, 100)}%`,
+                                        }}
+                                    />
+                                </div>
+                            )}
+                        </div>
+                    );
+                })}
+            </div>
+        </div>
+    );
 }

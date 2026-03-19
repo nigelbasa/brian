@@ -1,10 +1,11 @@
 <?php
 
+use App\Http\Controllers\BlockchainController;
+use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\EvidenceVaultController;
+use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
 use Laravel\Fortify\Features;
-use Illuminate\Support\Facades\Route;
-use App\Http\Controllers\BlockchainController;
-use App\Http\Controllers\EvidenceVaultController;
 
 Route::get('/', function () {
     return Inertia::render('welcome', [
@@ -13,8 +14,7 @@ Route::get('/', function () {
 })->name('home');
 
 Route::middleware(['auth', 'verified'])->group(function () {
-
-    Route::get('dashboard', fn () => Inertia::render('dashboard'))->name('dashboard');
+    Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
     Route::get('audit-trail', fn () => Inertia::render('audit/index'))->name('audit-trail');
     Route::get('chain-of-custody', fn () => Inertia::render('chain-of-custody/index'))->name('chain-of-custody');
     Route::get('users', fn () => Inertia::render('users/index'))->name('users');

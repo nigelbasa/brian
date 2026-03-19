@@ -50,54 +50,54 @@ class EvidenceVaultController extends Controller
     }
 
      public function verify(Request $request)
-{
-    $query  = trim($request->input('query', ''));
-    $result = null;
+    {
+        $query  = trim($request->input('query', ''));
+        $result = null;
 
-    if ($query) {
-        $evidence = Evidence::with('uploader')
-            ->where('evidence_number', $query)
-            ->orWhere('blockchain_tx_hash', $query)
-            ->orWhereRaw("JSON_SEARCH(files, 'one', ?) IS NOT NULL", [$query])
-            ->first();
+        if ($query) {
+            $evidence = Evidence::with('uploader')
+                ->where('evidence_number', $query)
+                ->orWhere('blockchain_tx_hash', $query)
+                ->orWhereRaw("JSON_SEARCH(files, 'one', ?) IS NOT NULL", [$query])
+                ->first();
 
-        if (!$evidence) {
-            $result = ['found' => false, 'verified' => false];
-        } else {
-            $onChain = false;
-            $receipt = null;
+            if (!$evidence) {
+                $result = ['found' => false, 'verified' => false];
+            } else {
+                $onChain = false;
+                $receipt = null;
 
-            if ($evidence->is_on_chain) {
-                try {
-                    $onChain = $this->blockchain->verifyEvidence(
-                        $evidence->evidence_number,
-                        $evidence->primary_hash ?? ''
-                    );
-
-                    if ($onChain && $evidence->blockchain_tx_hash) {
-                        $receipt = $this->blockchain->getTransactionReceipt(
-                            $evidence->blockchain_tx_hash
+                if ($evidence->is_on_chain) {
+                    try {
+                        $onChain = $this->blockchain->verifyEvidence(
+                            $evidence->evidence_number,
+                            $evidence->primary_hash ?? ''
                         );
+
+                        if ($onChain && $evidence->blockchain_tx_hash) {
+                            $receipt = $this->blockchain->getTransactionReceipt(
+                                $evidence->blockchain_tx_hash
+                            );
+                        }
+                    } catch (\Throwable $e) {
+                        Log::warning('Blockchain verify failed', ['error' => $e->getMessage()]);
                     }
-                } catch (\Throwable $e) {
-                    Log::warning('Blockchain verify failed', ['error' => $e->getMessage()]);
                 }
+
+                $result = [
+                    'found'    => true,
+                    'verified' => $onChain,
+                    'receipt'  => $receipt,
+                    'evidence' => new EvidenceVaultResource($evidence),
+                ];
             }
-
-            $result = [
-                'found'    => true,
-                'verified' => $onChain,
-                'receipt'  => $receipt,
-                'evidence' => new EvidenceVaultResource($evidence),
-            ];
         }
-    }
 
-    return inertia('evidence/verify', [
-        'query'  => $query,
-        'result' => $result,
-    ]);
-}
+        return inertia('evidence/verify', [
+            'query'  => $query,
+            'result' => $result,
+        ]);
+    }
 
     public function store(CreateEvidenceRequest $request)
     {

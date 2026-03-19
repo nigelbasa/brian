@@ -1,107 +1,118 @@
-import { History, User, FileUp, Eye, Lock, Unlock } from "lucide-react";
-import { cn } from "@/lib/utils";
+import {
+    History,
+    FileUp,
+    CheckCircle2,
+    Clock,
+    AlertTriangle,
+} from 'lucide-react';
+import { cn } from '@/lib/utils';
 
-const auditEvents = [
-  {
-    id: 1,
-    action: "Evidence Accessed",
-    icon: Eye,
-    user: "Det. John Smith",
-    target: "EVD-2024-0892",
-    timestamp: "Today, 2:34 PM",
-    color: "text-accent",
-  },
-  {
-    id: 2,
-    action: "New Evidence Uploaded",
-    icon: FileUp,
-    user: "Analyst Mary Jones",
-    target: "EVD-2024-0893",
-    timestamp: "Today, 1:15 PM",
-    color: "text-primary",
-  },
-  {
-    id: 3,
-    action: "Access Granted",
-    icon: Unlock,
-    user: "Admin",
-    target: "Legal Team - Case #4521",
-    timestamp: "Today, 11:42 AM",
-    color: "text-verified",
-  },
-  {
-    id: 4,
-    action: "Evidence Locked",
-    icon: Lock,
-    user: "System",
-    target: "EVD-2024-0889",
-    timestamp: "Today, 10:30 AM",
-    color: "text-pending",
-  },
-  {
-    id: 5,
-    action: "User Login",
-    icon: User,
-    user: "Det. Sarah Williams",
-    target: "Session #89234",
-    timestamp: "Today, 9:15 AM",
-    color: "text-muted-foreground",
-  },
-];
+interface AuditItem {
+    id: number;
+    evidence_number: string;
+    title: string;
+    action: string;
+    user: string;
+    status: 'registered' | 'pending_blockchain' | 'failed';
+    created_at: string;
+}
 
-export function AuditTimeline() {
-  return (
-    <div className="card-elevated rounded-xl border border-border animate-fade-up">
-      <div className="p-5 border-b border-border flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-lg bg-audit/10 flex items-center justify-center">
-            <History className="w-5 h-5 text-audit" />
-          </div>
-          <div>
-            <h3 className="font-semibold text-foreground">Audit Timeline</h3>
-            <p className="text-xs text-muted-foreground">Complete activity trail</p>
-          </div>
-        </div>
-        <button className="text-xs font-medium text-primary hover:text-primary/80 transition-colors">
-          Export Log →
-        </button>
-      </div>
+interface Props {
+    items: AuditItem[];
+}
 
-      <div className="p-4">
-        <div className="relative">
-          {/* Timeline line */}
-          <div className="absolute left-4 top-2 bottom-2 w-px bg-border" />
+const statusColor = {
+    registered: 'text-green-600 dark:text-green-400',
+    pending_blockchain: 'text-yellow-600 dark:text-yellow-400',
+    failed: 'text-red-600 dark:text-red-400',
+};
 
-          <div className="space-y-4">
-            {auditEvents.map((event) => {
-              const Icon = event.icon;
+const statusIcon = {
+    registered: CheckCircle2,
+    pending_blockchain: Clock,
+    failed: AlertTriangle,
+};
 
-              return (
-                <div key={event.id} className="flex items-start gap-4 relative">
-                  <div className={cn(
-                    "w-8 h-8 rounded-full flex items-center justify-center bg-muted border-2 border-background z-10",
-                    event.color
-                  )}>
-                    <Icon className="w-4 h-4" />
-                  </div>
-                  <div className="flex-1 min-w-0 pt-1">
-                    <p className="text-sm font-medium text-foreground">{event.action}</p>
-                    <p className="text-xs text-muted-foreground">
-                      by <span className="text-foreground">{event.user}</span>
-                    </p>
-                    <p className="text-xs text-muted-foreground mt-0.5">
-                      Target: <span className="font-mono">{event.target}</span>
-                    </p>
-                  </div>
-                  <span className="text-xs text-muted-foreground whitespace-nowrap pt-1">
-                    {event.timestamp}
-                  </span>
+const timeAgo = (dateString: string): string => {
+    const diff = Date.now() - new Date(dateString).getTime();
+    const mins = Math.floor(diff / 60000);
+    const hours = Math.floor(mins / 60);
+    const days = Math.floor(hours / 24);
+    if (days > 0) return `${days}d ago`;
+    if (hours > 0) return `${hours}h ago`;
+    return `${mins}m ago`;
+};
+
+export function AuditTimeline({ items }: Props) {
+    return (
+        <div className="card-elevated animate-fade-up rounded-xl border border-border">
+            <div className="flex items-center justify-between border-b border-border p-5">
+                <div className="flex items-center gap-3">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10">
+                        <History className="h-5 w-5 text-primary" />
+                    </div>
+                    <div>
+                        <h3 className="font-semibold text-foreground">
+                            Audit Timeline
+                        </h3>
+                        <p className="text-xs text-muted-foreground">
+                            Complete activity trail
+                        </p>
+                    </div>
                 </div>
-              );
-            })}
-          </div>
+            </div>
+
+            <div className="p-4">
+                {items.length === 0 && (
+                    <p className="py-4 text-center text-sm text-muted-foreground">
+                        No activity yet.
+                    </p>
+                )}
+                <div className="relative">
+                    <div className="absolute top-2 bottom-2 left-4 w-px bg-border" />
+                    <div className="space-y-4">
+                        {items.map((item) => {
+                            const Icon = statusIcon[item.status] ?? FileUp;
+                            const color =
+                                statusColor[item.status] ??
+                                'text-muted-foreground';
+
+                            return (
+                                <div
+                                    key={item.id}
+                                    className="relative flex items-start gap-4"
+                                >
+                                    <div
+                                        className={cn(
+                                            'z-10 flex h-8 w-8 items-center justify-center rounded-full border-2 border-background bg-muted',
+                                            color,
+                                        )}
+                                    >
+                                        <Icon className="h-4 w-4" />
+                                    </div>
+                                    <div className="min-w-0 flex-1 pt-1">
+                                        <p className="text-sm font-medium text-foreground">
+                                            {item.action}
+                                        </p>
+                                        <p className="text-xs text-muted-foreground">
+                                            by{' '}
+                                            <span className="text-foreground">
+                                                {item.user}
+                                            </span>
+                                        </p>
+                                        <p className="mt-0.5 font-mono text-xs text-muted-foreground">
+                                            {item.evidence_number}
+                                        </p>
+                                    </div>
+                                    <span className="pt-1 text-xs whitespace-nowrap text-muted-foreground">
+                                        {timeAgo(item.created_at)}
+                                    </span>
+                                </div>
+                            );
+                        })}
+                    </div>
+                </div>
+            </div>
         </div>
-      </div>
-    </div>
-  );
+    );
 }
