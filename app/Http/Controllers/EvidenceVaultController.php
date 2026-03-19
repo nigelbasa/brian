@@ -49,10 +49,55 @@ class EvidenceVaultController extends Controller
         return inertia('evidence/create');
     }
 
-    public function verify()
-    {
-        return inertia('evidence/verify');
+     public function verify(Request $request)
+{
+    $query  = trim($request->input('query', ''));
+    $result = null;
+
+    if ($query) {
+        $evidence = Evidence::with('uploader')
+            ->where('evidence_number', $query)
+            ->orWhere('blockchain_tx_hash', $query)
+            ->orWhereRaw("JSON_SEARCH(files, 'one', ?) IS NOT NULL", [$query])
+            ->first();
+
+        if (!$evidence) {
+            $result = ['found' => false, 'verified' => false];
+        } else {
+            $onChain = false;
+            $receipt = null;
+
+            if ($evidence->is_on_chain) {
+                try {
+                    $onChain = $this->blockchain->verifyEvidence(
+                        $evidence->evidence_number,
+                        $evidence->primary_hash ?? ''
+                    );
+
+                    if ($onChain && $evidence->blockchain_tx_hash) {
+                        $receipt = $this->blockchain->getTransactionReceipt(
+                            $evidence->blockchain_tx_hash
+                        );
+                    }
+                } catch (\Throwable $e) {
+                    Log::warning('Blockchain verify failed', ['error' => $e->getMessage()]);
+                }
+            }
+
+            $result = [
+                'found'    => true,
+                'verified' => $onChain,
+                'receipt'  => $receipt,
+                'evidence' => new EvidenceVaultResource($evidence),
+            ];
+        }
     }
+
+    return inertia('evidence/verify', [
+        'query'  => $query,
+        'result' => $result,
+    ]);
+}
 
     public function store(CreateEvidenceRequest $request)
     {
@@ -163,4 +208,28 @@ class EvidenceVaultController extends Controller
 
         return $prefix . '-' . str_pad($sequence, 4, '0', STR_PAD_LEFT);
     }
+
+// Add this method to BlockchainService.php
+
+    public function getTransactionReceipt(string $txHash): ?array
+    {
+        $response = Http::post(config('blockchain.rpc_url'), [
+            'jsonrpc' => '2.0',
+            'method'  => 'eth_getTransactionReceipt',
+            'params'  => [$txHash],
+            'id'      => 1,
+        ]);
+
+        $result = $response->json('result');
+
+        if (!$result) return null;
+
+        return [
+            'block_number' => hexdec($result['blockNumber']),
+            'block_hash'   => $result['blockHash'],
+            'gas_used'     => hexdec($result['gasUsed']),
+            'status'       => hexdec($result['status']) === 1 ? 'success' : 'failed',
+        ];
+    }
 }
+
