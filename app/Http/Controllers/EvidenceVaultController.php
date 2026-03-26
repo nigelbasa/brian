@@ -49,7 +49,7 @@ class EvidenceVaultController extends Controller
         return inertia('evidence/create');
     }
 
-     public function verify(Request $request)
+  public function verify(Request $request)
     {
         $query  = trim($request->input('query', ''));
         $result = null;
@@ -151,9 +151,7 @@ class EvidenceVaultController extends Controller
             $evidence->markAsRegistered($txHash);
 
             DB::commit();
-            return redirect()
-                ->route('evidence-vault.index')
-                ->with('success', 'Evidence uploaded and registered on the blockchain!');
+            return to_route("evidence.index")->with('success', 'Evidence uploaded and registered on the blockchain!');
 
         } catch (\Throwable $e) {
             DB::rollBack();

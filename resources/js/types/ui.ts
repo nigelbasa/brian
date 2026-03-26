@@ -4,6 +4,8 @@ import type { BreadcrumbItem } from './navigation';
 export type AppLayoutProps = {
     children: ReactNode;
     breadcrumbs?: BreadcrumbItem[];
+    success?: string;
+    error?: string;
 };
 
 export type AuthLayoutProps = {
