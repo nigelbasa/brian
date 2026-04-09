@@ -9,6 +9,7 @@ use App\Services\BlockchainService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
 
 class EvidenceVaultController extends Controller
 {
@@ -49,7 +50,7 @@ class EvidenceVaultController extends Controller
         return inertia('evidence/create');
     }
 
-  public function verify(Request $request)
+    public function verify(Request $request)
     {
         $query  = trim($request->input('query', ''));
         $result = null;
@@ -61,34 +62,60 @@ class EvidenceVaultController extends Controller
                 ->orWhereRaw("JSON_SEARCH(files, 'one', ?) IS NOT NULL", [$query])
                 ->first();
 
-            if (!$evidence) {
-                $result = ['found' => false, 'verified' => false];
+            if (! $evidence) {
+                $result = [
+                    'found'    => false,
+                    'verified' => false,
+                    'message'  => 'Evidence not found',
+                ];
             } else {
-                $onChain = false;
-                $receipt = null;
 
-                if ($evidence->is_on_chain) {
-                    try {
+                $receipt = null;
+                $onChain = false;
+                $txExists = false;
+
+                try {
+                    // ✅ STEP 1: Always check transaction first
+                    if ($evidence->blockchain_tx_hash) {
+                        $receipt = $this->blockchain->getTransactionReceipt(
+                            $evidence->blockchain_tx_hash
+                        );
+
+                        if ($receipt && isset($receipt['status']) && $receipt['status'] == 1) {
+                            $txExists = true;
+                        }
+                    }
+
+                    // ✅ STEP 2: Only verify contract if tx exists
+                    if ($txExists && $evidence->is_on_chain) {
                         $onChain = $this->blockchain->verifyEvidence(
                             $evidence->evidence_number,
                             $evidence->primary_hash ?? ''
                         );
-
-                        if ($onChain && $evidence->blockchain_tx_hash) {
-                            $receipt = $this->blockchain->getTransactionReceipt(
-                                $evidence->blockchain_tx_hash
-                            );
-                        }
-                    } catch (\Throwable $e) {
-                        Log::warning('Blockchain verify failed', ['error' => $e->getMessage()]);
                     }
+
+                } catch (\Throwable $e) {
+                    Log::warning('Blockchain verify failed', [
+                        'error'   => $e->getMessage(),
+                        'tx_hash' => $evidence->blockchain_tx_hash,
+                    ]);
                 }
 
+                // ✅ STEP 3: Final decision
+                $verified = $txExists && $onChain;
+
                 $result = [
-                    'found'    => true,
-                    'verified' => $onChain,
-                    'receipt'  => $receipt,
-                    'evidence' => new EvidenceVaultResource($evidence),
+                    'found'      => true,
+                    'verified'   => $verified,
+                    'tx_exists'  => $txExists,
+                    'on_chain'   => $onChain,
+                    'receipt'    => $receipt,
+                    'evidence'   => new EvidenceVaultResource($evidence),
+                    'message'    => $verified
+                        ? 'Verified on blockchain'
+                        : ($txExists
+                            ? 'Transaction exists but data mismatch'
+                            : 'Transaction not found on blockchain'),
                 ];
             }
         }
@@ -229,5 +256,33 @@ class EvidenceVaultController extends Controller
             'status'       => hexdec($result['status']) === 1 ? 'success' : 'failed',
         ];
     }
+
+    public function download(Evidence $evidence, int $fileIndex)
+    {
+        $files = $evidence->files;
+
+        if (!isset($files[$fileIndex])) {
+            abort(404, 'File not found.');
+        }
+
+        $file = $files[$fileIndex];
+        $path = $file['stored_path'];
+
+        if (!Storage::disk('local')->exists($path)) {
+            abort(404, 'File no longer exists on disk.');
+        }
+
+        $fullPath = Storage::disk('local')->path($path);
+
+        return response()->download(
+            $fullPath,
+            $file['original_name'],
+            [
+                'Content-Type'        => $file['mime_type'],
+                'Content-Disposition' => 'attachment; filename="' . $file['original_name'] . '"',
+            ]
+        );
+    }
+
 }
 

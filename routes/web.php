@@ -29,6 +29,11 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
     // Blockchain — route names: blockchain.index, blockchain.store, etc.
     Route::resource('blockchain', BlockchainController::class);
+
+    // Add to web.php alongside the evidence routes
+    Route::get('evidence-vault/{evidence}/download/{fileIndex}', [EvidenceVaultController::class, 'download'])
+        ->name('evidence.download')
+        ->middleware(['auth']);
 });
 
 require __DIR__.'/settings.php';

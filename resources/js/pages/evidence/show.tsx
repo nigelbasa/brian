@@ -17,6 +17,7 @@ import {
     FileBox,
     Activity,
     MapPin,
+    Download,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -188,9 +189,18 @@ export default function EvidenceShow({ evidence }: Props) {
                                             <CategoryIcon className="h-5 w-5 text-primary" />
                                         </div>
                                         <div className="min-w-0 flex-1">
-                                            <p className="truncate text-sm font-medium text-foreground">
-                                                {file.original_name}
-                                            </p>
+                                            <div className="flex items-center justify-between gap-2">
+                                                <p className="truncate text-sm font-medium text-foreground">
+                                                    {file.original_name}
+                                                </p>
+                                                <a
+                                                    href={`/evidence-vault/${evidence.id}/download/${index}`}
+                                                    className="flex flex-shrink-0 items-center gap-1 rounded-md border border-border px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                                                >
+                                                    <Download className="h-3 w-3" />
+                                                    Download
+                                                </a>
+                                            </div>
                                             <p className="text-xs text-muted-foreground">
                                                 {formatBytes(file.size)} ·{' '}
                                                 {file.mime_type}
