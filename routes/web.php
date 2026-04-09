@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\AuditTrailController;
 use App\Http\Controllers\BlockchainController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\EvidenceVaultController;
@@ -34,6 +35,10 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('evidence-vault/{evidence}/download/{fileIndex}', [EvidenceVaultController::class, 'download'])
         ->name('evidence.download')
         ->middleware(['auth']);
+
+    Route::get('audit-trail', [AuditTrailController::class, 'index'])
+    ->middleware(['auth', 'verified'])
+    ->name('audit.index');
 });
 
 require __DIR__.'/settings.php';

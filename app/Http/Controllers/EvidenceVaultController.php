@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Http\Requests\CreateEvidenceRequest;
 use App\Http\Resources\EvidenceVaultResource;
+use App\Models\AuditTrail;
 use App\Models\Evidence;
 use App\Services\BlockchainService;
 use Illuminate\Http\Request;
@@ -126,81 +127,100 @@ class EvidenceVaultController extends Controller
         ]);
     }
 
-    public function store(CreateEvidenceRequest $request)
-    {
-        try {
-            DB::beginTransaction();
+ public function store(CreateEvidenceRequest $request)
+{
+    try {
+        DB::beginTransaction();
 
-            $evidenceNumber = $request->input('evidence_number')
-                ?: $this->generateEvidenceNumber($request->input('case_number'));
+        $evidenceNumber = $request->input('evidence_number')
+            ?: $this->generateEvidenceNumber($request->input('case_number'));
 
-            // 1. Store each file
-            $fileRecords = [];
-            foreach ($request->file('files') as $index => $file) {
-                $path = $file->store("evidence/{$evidenceNumber}", 'local');
+        // 1. Store each file
+        $fileRecords = [];
+        foreach ($request->file('files') as $index => $uploadedFile) {
+            $path = $uploadedFile->store("evidence/{$evidenceNumber}", 'local');
 
-                $fileRecords[] = [
-                    'original_name' => $file->getClientOriginalName(),
-                    'stored_path'   => $path,
-                    'mime_type'     => $file->getMimeType(),
-                    'size'          => $file->getSize(),
-                    'sha256_hash'   => $request->input("file_hashes.{$index}"),
-                ];
-            }
-
-            // 2. Reassemble metadata
-            $metadata = [
-                'device_info'    => $request->input('device_info', ''),
-                'hash_algorithm' => 'SHA-256',
-                'notes'          => $request->input('notes', ''),
+            $fileRecords[] = [
+                'original_name' => $uploadedFile->getClientOriginalName(),
+                'stored_path'   => $path,
+                'mime_type'     => $uploadedFile->getMimeType(),
+                'size'          => $uploadedFile->getSize(),
+                'sha256_hash'   => $request->input("file_hashes.{$index}"),
             ];
-
-            // 3. Save to database
-            $evidence = Evidence::create([
-                'case_number'        => $request->input('case_number'),
-                'evidence_number'    => $evidenceNumber,
-                'title'              => $request->input('title'),
-                'description'        => $request->input('description'),
-                'category'           => $request->input('category'),
-                'collected_date'     => $request->input('collected_date'),
-                'collected_location' => $request->input('collected_location'),
-                'collected_by'       => $request->input('collected_by'),
-                'files'              => $fileRecords,
-                'metadata'           => $metadata,
-                'uploaded_by'        => auth()->id(),
-                'status'             => Evidence::STATUS_PENDING_BLOCKCHAIN,
-            ]);
-
-            // 4. Register on blockchain synchronously
-            $txHash = $this->blockchain->registerEvidence($evidence);
-
-            // 5. Mark as registered with tx hash
-            $evidence->markAsRegistered($txHash);
-
-            DB::commit();
-            return to_route("evidence.index")->with('success', 'Evidence uploaded and registered on the blockchain!');
-
-        } catch (\Throwable $e) {
-            DB::rollBack();
-            Log::error('Evidence upload failed', [
-                'error'   => $e->getMessage(),
-                'trace'   => $e->getTraceAsString(),
-                'user_id' => auth()->id(),
-            ]);
-
-            return back()
-                ->withInput()
-                ->withErrors(['general' => 'Failed to upload evidence: ' . $e->getMessage()]);
         }
-    }
 
-    public function show(string $id)
-    {
-        $evidence = Evidence::findOrFail($id);
-        return inertia('evidence/show', [
-            'evidence' => new EvidenceVaultResource($evidence->load('uploader')),
+        // 2. Reassemble metadata
+        $metadata = [
+            'device_info'    => $request->input('device_info', ''),
+            'hash_algorithm' => 'SHA-256',
+            'notes'          => $request->input('notes', ''),
+        ];
+
+        // 3. Save to database
+        $evidence = Evidence::create([
+            'case_number'        => $request->input('case_number'),
+            'evidence_number'    => $evidenceNumber,
+            'title'              => $request->input('title'),
+            'description'        => $request->input('description'),
+            'category'           => $request->input('category'),
+            'collected_date'     => $request->input('collected_date'),
+            'collected_location' => $request->input('collected_location'),
+            'collected_by'       => $request->input('collected_by'),
+            'files'              => $fileRecords,
+            'metadata'           => $metadata,
+            'uploaded_by'        => auth()->id(),
+            'status'             => Evidence::STATUS_PENDING_BLOCKCHAIN,
         ]);
+
+        // 4. Register on blockchain
+        $txHash = $this->blockchain->registerEvidence($evidence);
+
+        // 5. Mark as registered
+        $evidence->markAsRegistered($txHash);
+
+        // 6. Audit log — upload only
+        AuditTrail::record(
+            action:     'Evidence Uploaded',
+            actionType: AuditTrail::TYPE_CREATE,
+            target:     $evidence->evidence_number,
+            targetType: 'Evidence',
+            details:    "Uploaded {$evidence->title} for case {$evidence->case_number} and registered on blockchain",
+        );
+
+        DB::commit();
+
+        return to_route('evidence.index')
+            ->with('success', 'Evidence uploaded and registered on the blockchain!');
+
+    } catch (\Throwable $e) {
+        DB::rollBack();
+        Log::error('Evidence upload failed', [
+            'error'   => $e->getMessage(),
+            'trace'   => $e->getTraceAsString(),
+            'user_id' => auth()->id(),
+        ]);
+
+        return back()
+            ->withInput()
+            ->withErrors(['general' => 'Failed to upload evidence: ' . $e->getMessage()]);
     }
+}
+
+public function show(string $id)
+{
+    $evidence = Evidence::findOrFail($id);
+    AuditTrail::record(
+        action:     'Evidence Accessed',
+        actionType: AuditTrail::TYPE_ACCESS,
+        target:     $evidence->evidence_number,
+        targetType: 'Evidence',
+        details:    "Viewed evidence details for: {$evidence->title}",
+    );
+
+    return inertia('evidence/show', [
+        'evidence' => new EvidenceVaultResource($evidence->load('uploader')),
+    ]);
+}
 
     public function edit(Evidence $evidence)
     {
@@ -257,32 +277,38 @@ class EvidenceVaultController extends Controller
         ];
     }
 
-    public function download(Evidence $evidence, int $fileIndex)
-    {
-        $files = $evidence->files;
 
-        if (!isset($files[$fileIndex])) {
-            abort(404, 'File not found.');
-        }
+public function download(Evidence $evidence, int $fileIndex)
+{
+    $files = $evidence->files;
 
-        $file = $files[$fileIndex];
-        $path = $file['stored_path'];
-
-        if (!Storage::disk('local')->exists($path)) {
-            abort(404, 'File no longer exists on disk.');
-        }
-
-        $fullPath = Storage::disk('local')->path($path);
-
-        return response()->download(
-            $fullPath,
-            $file['original_name'],
-            [
-                'Content-Type'        => $file['mime_type'],
-                'Content-Disposition' => 'attachment; filename="' . $file['original_name'] . '"',
-            ]
-        );
+    if (!isset($files[$fileIndex])) {
+        abort(404, 'File not found.');
     }
 
+    $fileRecord = $files[$fileIndex];
+    $path       = $fileRecord['stored_path'];
+
+    if (!Storage::disk('local')->exists($path)) {
+        abort(404, 'File no longer exists on disk.');
+    }
+
+    AuditTrail::record(
+        action:     'File Downloaded',
+        actionType: AuditTrail::TYPE_ACCESS,
+        target:     $evidence->evidence_number,
+        targetType: 'Evidence',
+        details:    "Downloaded file: {$fileRecord['original_name']}",
+    );
+
+    return response()->download(
+        Storage::disk('local')->path($path),
+        $fileRecord['original_name'],
+        [
+            'Content-Type'        => $fileRecord['mime_type'],
+            'Content-Disposition' => 'attachment; filename="' . $fileRecord['original_name'] . '"',
+        ]
+    );
+}
 }
 
