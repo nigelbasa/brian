@@ -4,6 +4,7 @@ use App\Http\Controllers\AuditTrailController;
 use App\Http\Controllers\BlockchainController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\EvidenceVaultController;
+use App\Http\Controllers\UserController;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
 use Laravel\Fortify\Features;
@@ -18,8 +19,10 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
     Route::get('audit-trail', fn () => Inertia::render('audit/index'))->name('audit-trail');
     Route::get('chain-of-custody', fn () => Inertia::render('chain-of-custody/index'))->name('chain-of-custody');
-    Route::get('users', fn () => Inertia::render('users/index'))->name('users');
+   // Route::get('users', fn () => Inertia::render('users/index'))->name('users');
     Route::get('access-control', fn () => Inertia::render('access-control/index'))->name('access-control');
+
+    Route::resource('users', UserController::class);
 
     // Evidence — route names: evidence.index, evidence.store, evidence.show, etc.
     Route::resource('evidence-vault', EvidenceVaultController::class)

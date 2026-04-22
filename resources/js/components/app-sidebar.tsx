@@ -1,10 +1,8 @@
 import { Link } from '@inertiajs/react';
 import {
     BlocksIcon,
-    BookOpen,
     Clock10Icon,
     FileBadge,
-    Folder,
     FolderArchive,
     LayoutGrid,
     SearchCheckIcon,
@@ -62,6 +60,11 @@ const mainNavItems: NavItem[] = [
         title: 'Chain of Custody',
         href: '/chain-of-custody',
         icon: FileBadge,
+    },
+    {
+        title: 'System Users',
+        href: '/system-users',
+        icon: Users2,
     },
 ];
 

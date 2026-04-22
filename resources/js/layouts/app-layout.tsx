@@ -1,7 +1,7 @@
-import AppLayoutTemplate from '@/layouts/app/app-sidebar-layout';
-import type { AppLayoutProps } from '@/types';
 import { useEffect } from 'react';
 import { toast, Toaster } from 'sonner';
+import AppLayoutTemplate from '@/layouts/app/app-sidebar-layout';
+import type { AppLayoutProps } from '@/types';
 
 export default ({
     children,
