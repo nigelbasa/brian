@@ -18,20 +18,24 @@ Route::get('/', function () {
 
 Route::middleware(['auth', 'verified'])->group(function () {
 
-    // ── Dashboard — all authenticated users ───────────────────────────────────
+    // ── Dashboard ─────────────────────────────────────────────────────────────
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
 
     // ── Evidence ──────────────────────────────────────────────────────────────
     Route::middleware('permission:evidence-read')->group(function () {
         Route::get('evidence-vault', [EvidenceVaultController::class, 'index'])->name('evidence.index');
-        Route::get('evidence-vault/{evidence}', [EvidenceVaultController::class, 'show'])->name('evidence.show');
-        Route::get('evidence-vault/{evidence}/download/{fileIndex}', [EvidenceVaultController::class, 'download'])->name('evidence.download');
         Route::get('evidence-verify', [EvidenceVaultController::class, 'verify'])->name('evidence.verify');
     });
 
+    // create MUST come before {evidence} to avoid route conflict
     Route::middleware('permission:evidence-create')->group(function () {
         Route::get('evidence-vault/create', [EvidenceVaultController::class, 'create'])->name('evidence.create');
         Route::post('evidence-vault', [EvidenceVaultController::class, 'store'])->name('evidence.store');
+    });
+
+    Route::middleware('permission:evidence-read')->group(function () {
+        Route::get('evidence-vault/{evidence}', [EvidenceVaultController::class, 'show'])->name('evidence.show');
+        Route::get('evidence-vault/{evidence}/download/{fileIndex}', [EvidenceVaultController::class, 'download'])->name('evidence.download');
     });
 
     Route::middleware('permission:evidence-update')->group(function () {
@@ -46,14 +50,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
     // ── Admin only ────────────────────────────────────────────────────────────
     Route::middleware('role:admin')->group(function () {
-
-        // Audit trail
         Route::get('audit-trail', [AuditTrailController::class, 'index'])->name('audit.index');
-
-        // User management
         Route::resource('users', UserController::class);
-
-        // Access control
         Route::get('access-control', [AccessControlController::class, 'index'])->name('access-control.index');
         Route::put('access-control/roles/{role}/permissions', [AccessControlController::class, 'updateRolePermissions'])->name('access-control.role.permissions');
         Route::post('access-control/users/{user}/assign-role', [AccessControlController::class, 'assignRole'])->name('access-control.assign-role');
