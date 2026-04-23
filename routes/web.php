@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\AccessControlController;
 use App\Http\Controllers\AuditTrailController;
 use App\Http\Controllers\BlockchainController;
 use App\Http\Controllers\DashboardController;
@@ -16,32 +17,55 @@ Route::get('/', function () {
 })->name('home');
 
 Route::middleware(['auth', 'verified'])->group(function () {
+
+    // ── Dashboard — all authenticated users ───────────────────────────────────
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
-    Route::get('audit-trail', fn () => Inertia::render('audit/index'))->name('audit-trail');
-    Route::get('chain-of-custody', fn () => Inertia::render('chain-of-custody/index'))->name('chain-of-custody');
-   // Route::get('users', fn () => Inertia::render('users/index'))->name('users');
-    Route::get('access-control', fn () => Inertia::render('access-control/index'))->name('access-control');
 
-    Route::resource('users', UserController::class);
+    // ── Evidence ──────────────────────────────────────────────────────────────
+    Route::middleware('permission:evidence-read')->group(function () {
+        Route::get('evidence-vault', [EvidenceVaultController::class, 'index'])->name('evidence.index');
+        Route::get('evidence-vault/{evidence}', [EvidenceVaultController::class, 'show'])->name('evidence.show');
+        Route::get('evidence-vault/{evidence}/download/{fileIndex}', [EvidenceVaultController::class, 'download'])->name('evidence.download');
+        Route::get('evidence-verify', [EvidenceVaultController::class, 'verify'])->name('evidence.verify');
+    });
 
-    // Evidence — route names: evidence.index, evidence.store, evidence.show, etc.
-    Route::resource('evidence-vault', EvidenceVaultController::class)
-        ->names('evidence');
+    Route::middleware('permission:evidence-create')->group(function () {
+        Route::get('evidence-vault/create', [EvidenceVaultController::class, 'create'])->name('evidence.create');
+        Route::post('evidence-vault', [EvidenceVaultController::class, 'store'])->name('evidence.store');
+    });
 
-    Route::get('evidence-verify', [EvidenceVaultController::class, 'verify'])
-        ->name('evidence.verify');
+    Route::middleware('permission:evidence-update')->group(function () {
+        Route::get('evidence-vault/{evidence}/edit', [EvidenceVaultController::class, 'edit'])->name('evidence.edit');
+        Route::put('evidence-vault/{evidence}', [EvidenceVaultController::class, 'update'])->name('evidence.update');
+        Route::patch('evidence-vault/{evidence}', [EvidenceVaultController::class, 'update']);
+    });
 
-    // Blockchain — route names: blockchain.index, blockchain.store, etc.
+    Route::middleware('permission:evidence-delete')->group(function () {
+        Route::delete('evidence-vault/{evidence}', [EvidenceVaultController::class, 'destroy'])->name('evidence.destroy');
+    });
+
+    // ── Admin only ────────────────────────────────────────────────────────────
+    Route::middleware('role:admin')->group(function () {
+
+        // Audit trail
+        Route::get('audit-trail', [AuditTrailController::class, 'index'])->name('audit.index');
+
+        // User management
+        Route::resource('users', UserController::class);
+
+        // Access control
+        Route::get('access-control', [AccessControlController::class, 'index'])->name('access-control.index');
+        Route::put('access-control/roles/{role}/permissions', [AccessControlController::class, 'updateRolePermissions'])->name('access-control.role.permissions');
+        Route::post('access-control/users/{user}/assign-role', [AccessControlController::class, 'assignRole'])->name('access-control.assign-role');
+        Route::post('access-control/users/{user}/revoke-role', [AccessControlController::class, 'revokeRole'])->name('access-control.revoke-role');
+    });
+
+    // ── Blockchain ────────────────────────────────────────────────────────────
     Route::resource('blockchain', BlockchainController::class);
 
-    // Add to web.php alongside the evidence routes
-    Route::get('evidence-vault/{evidence}/download/{fileIndex}', [EvidenceVaultController::class, 'download'])
-        ->name('evidence.download')
-        ->middleware(['auth']);
+    // ── Chain of custody ──────────────────────────────────────────────────────
+    Route::get('chain-of-custody', fn () => Inertia::render('chain-of-custody/index'))->name('chain-of-custody');
 
-    Route::get('audit-trail', [AuditTrailController::class, 'index'])
-    ->middleware(['auth', 'verified'])
-    ->name('audit.index');
 });
 
 require __DIR__.'/settings.php';

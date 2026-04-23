@@ -61,11 +61,6 @@ const mainNavItems: NavItem[] = [
         href: '/chain-of-custody',
         icon: FileBadge,
     },
-    {
-        title: 'System Users',
-        href: '/system-users',
-        icon: Users2,
-    },
 ];
 
 const footerNavItems: NavItem[] = [

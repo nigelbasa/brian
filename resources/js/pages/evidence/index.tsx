@@ -223,7 +223,6 @@ const breadcrumbs: BreadcrumbItem[] = [
 export default function EvidenceIndex({
     evidence: evidenceData,
 }: EvidenceVaultProps) {
-    console.log(evidenceData);
     const [sorting, setSorting] = React.useState<SortingState>([]);
     const [columnFilters, setColumnFilters] =
         React.useState<ColumnFiltersState>([]);

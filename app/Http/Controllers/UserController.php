@@ -76,6 +76,7 @@ class UserController extends Controller
                 'department' => $department,
             ],
             'success' =>  session('success'),
+            'status' =>  session('status'),
         ]);
     }
 
@@ -112,7 +113,9 @@ class UserController extends Controller
             details:    "Created user {$user->name} with role {$request->role}",
         );
 
-        return back()->with('success', 'User created successfully.');
+        //return back()->with('success', 'User created successfully.');
+        return to_route('users.index')
+            ->with('success', 'Evidence uploaded and registered on the blockchain!');
     }
 
     public function update(Request $request, User $user)
@@ -172,7 +175,7 @@ class UserController extends Controller
 
         $user->delete();
 
-        return back()->with('success', 'User deleted successfully.');
+        return back()->with('status', 'User deleted successfully.');
     }
 
     public function show(User $user)

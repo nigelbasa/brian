@@ -1,8 +1,4 @@
-import { Head } from '@inertiajs/react';
-
-import AppLayout from '@/layouts/app-layout';
-import { Button } from '@/components/ui/button';
-import { Switch } from '@/components/ui/switch';
+import { Head, router, useForm } from '@inertiajs/react';
 import {
     Shield,
     Users,
@@ -13,111 +9,126 @@ import {
     Download,
     Upload,
     Lock,
-    Plus,
     CheckCircle2,
     XCircle,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { BreadcrumbItem } from '@/types';
+import AppLayout from '@/layouts/app-layout';
+import { Button } from '@/components/ui/button';
+import { Switch } from '@/components/ui/switch';
+import type { BreadcrumbItem } from '@/types';
 
-const breadcrumbs: BreadcrumbItem[] = [
-    {
-        title: 'Dashboard',
-        href: '/blockchain',
-    },
-];
+// ── Types ─────────────────────────────────────────────────────────────────────
 
-const roles = [
-    {
-        id: 1,
-        name: 'System Administrator',
-        description: 'Full system access with all permissions',
-        users: 2,
-        clearance: 5,
-        color: 'bg-audit/10 border-audit/30 text-audit',
-    },
-    {
-        id: 2,
-        name: 'Senior Investigator',
-        description: 'Can manage evidence and view all records',
-        users: 12,
-        clearance: 4,
-        color: 'bg-primary/10 border-primary/30 text-primary',
-    },
-    {
-        id: 3,
-        name: 'Forensic Analyst',
-        description: 'Can analyze and process evidence',
-        users: 25,
-        clearance: 3,
-        color: 'bg-evidence/10 border-evidence/30 text-evidence',
-    },
-    {
-        id: 4,
-        name: 'Legal Counsel',
-        description: 'Read access to evidence for legal review',
-        users: 8,
-        clearance: 4,
-        color: 'bg-accent/10 border-accent/30 text-accent',
-    },
-    {
-        id: 5,
-        name: 'Detective',
-        description: 'Standard investigation access',
-        users: 45,
-        clearance: 2,
-        color: 'bg-muted border-border text-muted-foreground',
-    },
-    {
-        id: 6,
-        name: 'Contractor',
-        description: 'Limited temporary access',
-        users: 5,
-        clearance: 1,
-        color: 'bg-pending/10 border-pending/30 text-pending',
-    },
-];
+interface Permission {
+    id: number;
+    name: string;
+    display_name: string;
+}
 
-const permissions = [
-    { id: 'view', label: 'View Evidence', icon: Eye },
-    { id: 'upload', label: 'Upload Evidence', icon: Upload },
-    { id: 'download', label: 'Download Evidence', icon: Download },
-    { id: 'edit', label: 'Edit Metadata', icon: Edit },
-    { id: 'delete', label: 'Delete Evidence', icon: Trash2 },
-    { id: 'transfer', label: 'Transfer Custody', icon: Users },
-    { id: 'verify', label: 'Verify Evidence', icon: CheckCircle2 },
-    { id: 'lock', label: 'Lock/Unlock Evidence', icon: Lock },
-];
+interface Role {
+    id: number;
+    name: string;
+    display_name: string;
+    description: string | null;
+    users_count: number;
+    permissions: string[];
+}
 
-const rolePermissions: Record<string, string[]> = {
-    'System Administrator': [
-        'view',
-        'upload',
-        'download',
-        'edit',
-        'delete',
-        'transfer',
-        'verify',
-        'lock',
-    ],
-    'Senior Investigator': [
-        'view',
-        'upload',
-        'download',
-        'edit',
-        'transfer',
-        'verify',
-    ],
-    'Forensic Analyst': ['view', 'upload', 'download', 'edit', 'verify'],
-    'Legal Counsel': ['view', 'download'],
-    Detective: ['view', 'upload', 'download'],
-    Contractor: ['view'],
+interface Props {
+    roles: Role[];
+    permissions: Permission[];
+}
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+
+const roleColors: Record<string, string> = {
+    admin: 'bg-purple-500/10 border-purple-500/30 text-purple-600 dark:text-purple-400',
+    investigator: 'bg-primary/10 border-primary/30 text-primary',
+    forensic_analyst:
+        'bg-blue-500/10 border-blue-500/30 text-blue-600 dark:text-blue-400',
+    legal_counsel:
+        'bg-green-500/10 border-green-500/30 text-green-600 dark:text-green-400',
 };
 
-export default function AccessControl() {
+const permissionIcons: Record<string, any> = {
+    'evidence-read': Eye,
+    'evidence-create': Upload,
+    'evidence-update': Edit,
+    'evidence-delete': Trash2,
+    'verify-read': CheckCircle2,
+    'users-read': Users,
+    'users-create': Users,
+    'users-update': Users,
+    'users-delete': Trash2,
+    'profile-read': Eye,
+    'profile-update': Edit,
+};
+
+const breadcrumbs: BreadcrumbItem[] = [
+    { title: 'Access Control', href: '/access-control' },
+];
+
+// ── Permission Toggle Row ─────────────────────────────────────────────────────
+
+function PermissionRow({
+    permission,
+    roles,
+}: {
+    permission: Permission;
+    roles: Role[];
+}) {
+    const Icon = permissionIcons[permission.name] ?? Shield;
+
+    const toggle = (role: Role, currentlyHas: boolean) => {
+        const newPermissions = currentlyHas
+            ? role.permissions.filter((p) => p !== permission.name)
+            : [...role.permissions, permission.name];
+
+        router.put(
+            `/access-control/roles/${role.id}/permissions`,
+            { permissions: newPermissions },
+            { preserveScroll: true },
+        );
+    };
+
+    return (
+        <tr className="transition-colors hover:bg-muted/20">
+            <td className="sticky left-0 bg-card p-4">
+                <div className="flex items-center gap-2">
+                    <Icon className="h-4 w-4 text-muted-foreground" />
+                    <span className="text-sm text-foreground">
+                        {permission.display_name}
+                    </span>
+                </div>
+            </td>
+            {roles.map((role) => {
+                const has = role.permissions.includes(permission.name);
+                return (
+                    <td key={role.id} className="p-4 text-center">
+                        <button
+                            onClick={() => toggle(role, has)}
+                            className="mx-auto block"
+                        >
+                            {has ? (
+                                <CheckCircle2 className="mx-auto h-5 w-5 text-primary" />
+                            ) : (
+                                <XCircle className="mx-auto h-5 w-5 text-muted-foreground/30 transition-colors hover:text-muted-foreground/60" />
+                            )}
+                        </button>
+                    </td>
+                );
+            })}
+        </tr>
+    );
+}
+
+// ── Component ─────────────────────────────────────────────────────────────────
+
+export default function AccessControl({ roles, permissions }: Props) {
     return (
         <AppLayout breadcrumbs={breadcrumbs}>
-            <Head title="Dashboard" />
+            <Head title="Access Control" />
 
             <div className="flex h-full flex-1 flex-col gap-4 overflow-x-auto rounded-xl p-4">
                 <div className="space-y-6">
@@ -137,73 +148,69 @@ export default function AccessControl() {
                                 </p>
                             </div>
                         </div>
-                        <Button className="bg-primary text-primary-foreground hover:bg-primary/90">
-                            <Plus className="mr-2 h-4 w-4" />
-                            Create Role
-                        </Button>
                     </div>
 
                     {/* Roles Grid */}
-                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-                        {roles.map((role) => (
-                            <div
-                                key={role.id}
-                                className={cn(
-                                    'card-elevated cursor-pointer rounded-xl border p-5 transition-all hover:border-primary/50',
-                                    role.color.includes('border')
-                                        ? role.color.split(' ')[1]
-                                        : 'border-border',
-                                )}
-                            >
-                                <div className="flex items-start justify-between">
-                                    <div
-                                        className={cn(
-                                            'flex h-12 w-12 items-center justify-center rounded-xl',
-                                            role.color.split(' ')[0],
-                                        )}
-                                    >
-                                        <Shield
+                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
+                        {roles.map((role) => {
+                            const colorClass =
+                                roleColors[role.name] ??
+                                'bg-muted border-border text-muted-foreground';
+                            const [bg, border, text] = colorClass.split(' ');
+                            return (
+                                <div
+                                    key={role.id}
+                                    className={cn(
+                                        'card-elevated rounded-xl border p-5 transition-all hover:border-primary/50',
+                                        border,
+                                    )}
+                                >
+                                    <div className="flex items-start justify-between">
+                                        <div
                                             className={cn(
-                                                'h-6 w-6',
-                                                role.color.split(' ')[2],
+                                                'flex h-12 w-12 items-center justify-center rounded-xl',
+                                                bg,
                                             )}
-                                        />
+                                        >
+                                            <Shield
+                                                className={cn('h-6 w-6', text)}
+                                            />
+                                        </div>
+                                        <span className="text-xs font-medium text-muted-foreground">
+                                            {role.permissions.length}{' '}
+                                            permissions
+                                        </span>
                                     </div>
-                                    <span className="text-xs font-medium text-muted-foreground">
-                                        Clearance {role.clearance}
-                                    </span>
+                                    <div className="mt-4">
+                                        <h3 className="font-semibold text-foreground">
+                                            {role.display_name}
+                                        </h3>
+                                        <p className="mt-1 text-sm text-muted-foreground">
+                                            {role.description ??
+                                                `Access role for ${role.display_name}`}
+                                        </p>
+                                    </div>
+                                    <div className="mt-4 flex items-center justify-between border-t border-border pt-4">
+                                        <span className="flex items-center gap-1 text-sm text-muted-foreground">
+                                            <Users className="h-4 w-4" />
+                                            {role.users_count} users
+                                        </span>
+                                    </div>
                                 </div>
-                                <div className="mt-4">
-                                    <h3 className="font-semibold text-foreground">
-                                        {role.name}
-                                    </h3>
-                                    <p className="mt-1 text-sm text-muted-foreground">
-                                        {role.description}
-                                    </p>
-                                </div>
-                                <div className="mt-4 flex items-center justify-between border-t border-border pt-4">
-                                    <span className="flex items-center gap-1 text-sm text-muted-foreground">
-                                        <Users className="h-4 w-4" />
-                                        {role.users} users
-                                    </span>
-                                    <Button variant="ghost" size="sm">
-                                        Edit
-                                    </Button>
-                                </div>
-                            </div>
-                        ))}
+                            );
+                        })}
                     </div>
 
                     {/* Permissions Matrix */}
                     <div className="card-elevated overflow-hidden rounded-xl border border-border">
                         <div className="border-b border-border p-5">
                             <h2 className="flex items-center gap-2 font-semibold text-foreground">
-                                <FileBox className="text-evidence h-5 w-5" />
+                                <FileBox className="h-5 w-5 text-primary" />
                                 Permissions Matrix
                             </h2>
                             <p className="mt-1 text-sm text-muted-foreground">
-                                Role-based access control for evidence
-                                operations
+                                Click any cell to toggle a permission for that
+                                role
                             </p>
                         </div>
 
@@ -219,53 +226,38 @@ export default function AccessControl() {
                                                 key={role.id}
                                                 className="min-w-[120px] p-4 text-center text-xs font-semibold text-muted-foreground uppercase"
                                             >
-                                                {role.name
-                                                    .split(' ')
-                                                    .slice(0, 2)
-                                                    .join(' ')}
+                                                {role.display_name}
                                             </th>
                                         ))}
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-border">
-                                    {permissions.map((permission) => {
-                                        const Icon = permission.icon;
-                                        return (
-                                            <tr
-                                                key={permission.id}
-                                                className="transition-colors hover:bg-muted/20"
+                                    {permissions.length === 0 && (
+                                        <tr>
+                                            <td
+                                                colSpan={roles.length + 1}
+                                                className="p-8 text-center text-sm text-muted-foreground"
                                             >
-                                                <td className="sticky left-0 bg-card p-4">
-                                                    <div className="flex items-center gap-2">
-                                                        <Icon className="h-4 w-4 text-muted-foreground" />
-                                                        <span className="text-sm text-foreground">
-                                                            {permission.label}
-                                                        </span>
-                                                    </div>
-                                                </td>
-                                                {roles.map((role) => {
-                                                    const hasPermission =
-                                                        rolePermissions[
-                                                            role.name
-                                                        ]?.includes(
-                                                            permission.id,
-                                                        );
-                                                    return (
-                                                        <td
-                                                            key={role.id}
-                                                            className="p-4 text-center"
-                                                        >
-                                                            {hasPermission ? (
-                                                                <CheckCircle2 className="mx-auto h-5 w-5 text-primary" />
-                                                            ) : (
-                                                                <XCircle className="mx-auto h-5 w-5 text-muted-foreground/30" />
-                                                            )}
-                                                        </td>
-                                                    );
-                                                })}
-                                            </tr>
-                                        );
-                                    })}
+                                                No permissions found. Run{' '}
+                                                <code>
+                                                    php artisan laratrust:seeder
+                                                </code>{' '}
+                                                and{' '}
+                                                <code>
+                                                    php artisan db:seed
+                                                    --class=LaratrustSeeder
+                                                </code>
+                                                .
+                                            </td>
+                                        </tr>
+                                    )}
+                                    {permissions.map((permission) => (
+                                        <PermissionRow
+                                            key={permission.id}
+                                            permission={permission}
+                                            roles={roles}
+                                        />
+                                    ))}
                                 </tbody>
                             </table>
                         </div>
@@ -277,7 +269,6 @@ export default function AccessControl() {
                             <Lock className="h-5 w-5 text-primary" />
                             Security Settings
                         </h2>
-
                         <div className="space-y-6">
                             {[
                                 {
