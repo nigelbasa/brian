@@ -16,9 +16,14 @@ class DatabaseSeeder extends Seeder
         // User::factory(10)->create();
         $this->call(LaratrustSeeder::class);
 
-        User::factory()->create([
-            'name' => 'Test User',
+        $user = User::factory()->create([
+            'name' => 'Admin User',
             'email' => 'test@example.com',
+            "national_id" => "000000N00",
+            "phone" => "0123456789",
+            "department" => "IT",
+            "password" => bcrypt('password'),
         ]);
+        $user->addRole("admin");
     }
 }

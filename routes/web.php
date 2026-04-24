@@ -59,7 +59,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
     });
 
     // ── Blockchain ────────────────────────────────────────────────────────────
-    Route::resource('blockchain', BlockchainController::class);
+    Route::get('blockchain', [BlockchainController::class, 'index'])->name('blockchain.index');
 
     // ── Chain of custody ──────────────────────────────────────────────────────
     Route::get('chain-of-custody', fn () => Inertia::render('chain-of-custody/index'))->name('chain-of-custody');

@@ -1,5 +1,5 @@
-import { Head } from '@inertiajs/react';
-
+import { Head, router } from '@inertiajs/react';
+import { useState } from 'react';
 import AppLayout from '@/layouts/app-layout';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -7,114 +7,102 @@ import {
     Blocks,
     Search,
     ArrowUpRight,
-    ArrowDownRight,
     RefreshCw,
-    ExternalLink,
     Copy,
     CheckCircle2,
+    Link as LinkIcon,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { BreadcrumbItem } from '@/types';
+import { toast } from 'sonner';
+import type { BreadcrumbItem } from '@/types';
+
+// ── Types ─────────────────────────────────────────────────────────────────────
+
+interface Block {
+    number: number;
+    hash: string;
+    parent_hash: string;
+    timestamp: string;
+    transactions: number;
+    gas_used: number;
+    gas_limit: number;
+}
+
+interface Transaction {
+    tx_hash: string;
+    evidence_number: string;
+    case_number: string;
+    title: string;
+    from: string;
+    to: string;
+    status: string;
+    blockchain_registered_at: string | null;
+    uploader: string;
+}
+
+interface Stats {
+    latest_block: number;
+    total_transactions: number;
+    evidence_recorded: number;
+    contract_address: string;
+    network: string;
+    chain_id: string;
+}
+
+interface Props {
+    blocks: Block[];
+    transactions: Transaction[];
+    stats: Stats;
+    search: string;
+}
 
 const breadcrumbs: BreadcrumbItem[] = [
-    {
-        title: 'Dashboard',
-        href: '/blockchain',
-    },
+    { title: 'Blockchain Ledger', href: '/blockchain' },
 ];
 
-const blocks = [
-    {
-        number: 18234567,
-        hash: '0x7f83b1657ff1fc53b92dc18148a1d65dfc2d4b1fa3d677284addd200126d9069',
-        prevHash:
-            '0x3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b',
-        timestamp: '2024-01-15 12:45:32',
-        transactions: 3,
-        size: '2.4 KB',
-    },
-    {
-        number: 18234566,
-        hash: '0x3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b',
-        prevHash:
-            '0x8c14e45fceea167a5a36dedd4bea2543a347c66df5eb5a71b7df5c37bbc6f9f7',
-        timestamp: '2024-01-15 12:32:18',
-        transactions: 5,
-        size: '4.1 KB',
-    },
-    {
-        number: 18234565,
-        hash: '0x8c14e45fceea167a5a36dedd4bea2543a347c66df5eb5a71b7df5c37bbc6f9f7',
-        prevHash:
-            '0x1a2b3c4d5e6f7890abcdef1234567890abcdef1234567890abcdef1234567890',
-        timestamp: '2024-01-15 11:58:45',
-        transactions: 2,
-        size: '1.8 KB',
-    },
-];
+const formatDate = (d: string) => new Date(d).toLocaleString();
 
-const transactions = [
-    {
-        id: 'TX-8923847',
-        type: 'upload',
-        from: '0x742d35Cc6634C0532925a3b844Bc9e7595f....',
-        to: '0x8c14e45fceea167a5a36dedd4bea2543a347...',
-        evidenceId: 'EVD-2024-0892',
-        timestamp: '12:45:32',
-        status: 'confirmed',
-        confirmations: 1234,
-    },
-    {
-        id: 'TX-8923846',
-        type: 'verify',
-        from: '0x8c14e45fceea167a5a36dedd4bea2543a347...',
-        to: 'Contract',
-        evidenceId: 'EVD-2024-0891',
-        timestamp: '12:32:18',
-        status: 'confirmed',
-        confirmations: 1256,
-    },
-    {
-        id: 'TX-8923845',
-        type: 'transfer',
-        from: '0x1a2b3c4d5e6f7890abcdef1234567890abcd...',
-        to: '0x9876543210fedcba9876543210fedcba9876...',
-        evidenceId: 'EVD-2024-0890',
-        timestamp: '11:58:45',
-        status: 'confirmed',
-        confirmations: 1289,
-    },
-];
+export default function BlockchainLedger({
+    blocks,
+    transactions,
+    stats,
+    search: initialSearch,
+}: Props) {
+    const [search, setSearch] = useState(initialSearch);
+    const debounceRef = useState<ReturnType<typeof setTimeout> | null>(null);
 
-const typeConfig = {
-    upload: {
-        icon: ArrowUpRight,
-        label: 'Upload',
-        color: 'text-primary bg-primary/10',
-    },
-    verify: {
-        icon: RefreshCw,
-        label: 'Verify',
-        color: 'text-accent bg-accent/10',
-    },
-    transfer: {
-        icon: ArrowDownRight,
-        label: 'Transfer',
-        color: 'text-audit bg-audit/10',
-    },
-};
+    const copyToClipboard = (text: string, label: string) => {
+        navigator.clipboard.writeText(text);
+        toast.success(`${label} copied`);
+    };
 
-export default function BlockchainLedger() {
+    const handleSearch = (value: string) => {
+        setSearch(value);
+        if (debounceRef[0]) clearTimeout(debounceRef[0]);
+        const timeout = setTimeout(() => {
+            router.get(
+                '/blockchain',
+                { search: value },
+                {
+                    preserveState: true,
+                    preserveScroll: true,
+                    only: ['transactions', 'search'],
+                },
+            );
+        }, 500);
+        debounceRef[1](timeout as any);
+    };
+
     return (
         <AppLayout breadcrumbs={breadcrumbs}>
-            <Head title="Dashboard" />
+            <Head title="Blockchain Ledger" />
 
             <div className="flex h-full flex-1 flex-col gap-4 overflow-x-auto rounded-xl p-4">
                 <div className="space-y-6">
                     {/* Header */}
                     <div className="flex items-center justify-between">
                         <div className="flex items-center gap-3">
-                            <div className="blockchain-glow flex h-12 w-12 items-center justify-center rounded-xl border border-primary/20 bg-primary/10">
+                            <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-primary/20 bg-primary/10">
                                 <Blocks className="h-6 w-6 text-primary" />
                             </div>
                             <div>
@@ -127,29 +115,33 @@ export default function BlockchainLedger() {
                                 </p>
                             </div>
                         </div>
-                        <div className="flex items-center gap-2">
-                            <div className="flex items-center gap-2 rounded-lg border border-primary/20 bg-primary/10 px-4 py-2">
-                                <div className="h-2 w-2 animate-pulse rounded-full bg-primary" />
-                                <span className="text-sm font-medium text-primary">
-                                    Live
-                                </span>
-                                <span className="text-xs text-muted-foreground">
-                                    Block #18,234,567
-                                </span>
-                            </div>
+                        <div className="flex items-center gap-2 rounded-lg border border-primary/20 bg-primary/10 px-4 py-2">
+                            <div className="h-2 w-2 animate-pulse rounded-full bg-primary" />
+                            <span className="text-sm font-medium text-primary">
+                                Live
+                            </span>
+                            <span className="text-xs text-muted-foreground">
+                                Block #{stats.latest_block.toLocaleString()}
+                            </span>
                         </div>
                     </div>
 
                     {/* Stats */}
-                    <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
+                    <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
                         {[
-                            { label: 'Total Blocks', value: '18,234,567' },
+                            {
+                                label: 'Latest Block',
+                                value: `#${stats.latest_block.toLocaleString()}`,
+                            },
                             {
                                 label: 'Total Transactions',
-                                value: '45,892,341',
+                                value: stats.total_transactions.toLocaleString(),
                             },
-                            { label: 'Evidence Recorded', value: '2,847' },
-                            { label: 'Network Nodes', value: '12' },
+                            {
+                                label: 'Evidence Recorded',
+                                value: stats.evidence_recorded.toLocaleString(),
+                            },
+                            { label: 'Chain ID', value: stats.chain_id },
                         ].map((stat) => (
                             <div
                                 key={stat.label}
@@ -158,11 +150,36 @@ export default function BlockchainLedger() {
                                 <p className="text-sm text-muted-foreground">
                                     {stat.label}
                                 </p>
-                                <p className="mt-1 text-2xl font-bold text-foreground">
+                                <p className="mt-1 font-mono text-2xl font-bold text-foreground">
                                     {stat.value}
                                 </p>
                             </div>
                         ))}
+                    </div>
+
+                    {/* Contract Info */}
+                    <div className="card-elevated rounded-xl border border-border p-4">
+                        <div className="flex items-center justify-between">
+                            <div>
+                                <p className="text-xs text-muted-foreground">
+                                    Smart Contract Address
+                                </p>
+                                <code className="font-mono text-sm text-foreground">
+                                    {stats.contract_address}
+                                </code>
+                            </div>
+                            <button
+                                onClick={() =>
+                                    copyToClipboard(
+                                        stats.contract_address,
+                                        'Contract address',
+                                    )
+                                }
+                                className="text-muted-foreground hover:text-foreground"
+                            >
+                                <Copy className="h-4 w-4" />
+                            </button>
+                        </div>
                     </div>
 
                     {/* Search */}
@@ -170,188 +187,203 @@ export default function BlockchainLedger() {
                         <div className="relative">
                             <Search className="absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                             <Input
-                                placeholder="Search by block number, transaction ID, or hash..."
+                                placeholder="Search by tx hash, evidence #, or case #..."
+                                value={search}
+                                onChange={(e) => handleSearch(e.target.value)}
                                 className="bg-muted/50 pl-9 font-mono"
                             />
                         </div>
                     </div>
 
-                    {/* Blocks */}
-                    <div className="space-y-4">
-                        <h2 className="flex items-center gap-2 font-semibold text-foreground">
-                            <Blocks className="h-5 w-5 text-primary" />
-                            Recent Blocks
-                        </h2>
-                        <div className="space-y-3">
-                            {blocks.map((block) => (
-                                <div
-                                    key={block.number}
-                                    className="card-elevated cursor-pointer rounded-xl border border-border p-5 transition-colors hover:border-primary/30"
-                                >
-                                    <div className="flex items-start justify-between gap-4">
-                                        <div className="flex items-center gap-4">
-                                            <div className="flex h-14 w-14 items-center justify-center rounded-xl border border-primary/20 bg-primary/10">
-                                                <Blocks className="h-7 w-7 text-primary" />
-                                            </div>
-                                            <div>
-                                                <div className="flex items-center gap-2">
-                                                    <span className="font-bold text-foreground">
-                                                        Block #
-                                                        {block.number.toLocaleString()}
-                                                    </span>
-                                                    <span className="text-xs text-muted-foreground">
-                                                        {block.timestamp}
-                                                    </span>
+                    {/* Recent Blocks */}
+                    {blocks.length > 0 && (
+                        <div className="space-y-4">
+                            <h2 className="flex items-center gap-2 font-semibold text-foreground">
+                                <Blocks className="h-5 w-5 text-primary" />
+                                Recent Blocks
+                            </h2>
+                            <div className="space-y-3">
+                                {blocks.map((block) => (
+                                    <div
+                                        key={block.number}
+                                        className="card-elevated rounded-xl border border-border p-5 transition-colors hover:border-primary/30"
+                                    >
+                                        <div className="flex items-start justify-between gap-4">
+                                            <div className="flex items-center gap-4">
+                                                <div className="flex h-14 w-14 items-center justify-center rounded-xl border border-primary/20 bg-primary/10">
+                                                    <Blocks className="h-7 w-7 text-primary" />
                                                 </div>
-                                                <div className="mt-2 space-y-1">
+                                                <div>
                                                     <div className="flex items-center gap-2">
-                                                        <span className="w-16 text-xs text-muted-foreground">
-                                                            Hash:
+                                                        <span className="font-bold text-foreground">
+                                                            Block #
+                                                            {block.number.toLocaleString()}
                                                         </span>
-                                                        <span className="hash-display flex items-center gap-1 text-xs">
-                                                            {block.hash.slice(
-                                                                0,
-                                                                30,
-                                                            )}
-                                                            ...
-                                                            <Copy className="h-3 w-3 cursor-pointer hover:text-foreground" />
+                                                        <span className="text-xs text-muted-foreground">
+                                                            {block.timestamp}
                                                         </span>
                                                     </div>
-                                                    <div className="flex items-center gap-2">
-                                                        <span className="w-16 text-xs text-muted-foreground">
-                                                            Prev:
-                                                        </span>
-                                                        <span className="hash-display text-xs">
-                                                            {block.prevHash.slice(
-                                                                0,
-                                                                30,
-                                                            )}
-                                                            ...
-                                                        </span>
+                                                    <div className="mt-2 space-y-1">
+                                                        <div className="flex items-center gap-2">
+                                                            <span className="w-16 text-xs text-muted-foreground">
+                                                                Hash:
+                                                            </span>
+                                                            <span className="flex items-center gap-1 font-mono text-xs text-muted-foreground">
+                                                                {block.hash.slice(
+                                                                    0,
+                                                                    30,
+                                                                )}
+                                                                ...
+                                                                <button
+                                                                    onClick={() =>
+                                                                        copyToClipboard(
+                                                                            block.hash,
+                                                                            'Block hash',
+                                                                        )
+                                                                    }
+                                                                >
+                                                                    <Copy className="h-3 w-3 cursor-pointer hover:text-foreground" />
+                                                                </button>
+                                                            </span>
+                                                        </div>
+                                                        <div className="flex items-center gap-2">
+                                                            <span className="w-16 text-xs text-muted-foreground">
+                                                                Parent:
+                                                            </span>
+                                                            <span className="font-mono text-xs text-muted-foreground">
+                                                                {block.parent_hash.slice(
+                                                                    0,
+                                                                    30,
+                                                                )}
+                                                                ...
+                                                            </span>
+                                                        </div>
                                                     </div>
                                                 </div>
                                             </div>
-                                        </div>
-                                        <div className="text-right">
-                                            <div className="text-sm font-medium text-foreground">
-                                                {block.transactions}{' '}
-                                                transactions
+                                            <div className="flex-shrink-0 text-right">
+                                                <div className="text-sm font-medium text-foreground">
+                                                    {block.transactions} txns
+                                                </div>
+                                                <div className="mt-1 text-xs text-muted-foreground">
+                                                    Gas:{' '}
+                                                    {block.gas_used.toLocaleString()}
+                                                </div>
                                             </div>
-                                            <div className="mt-1 text-xs text-muted-foreground">
-                                                {block.size}
-                                            </div>
-                                            <Button
-                                                variant="ghost"
-                                                size="sm"
-                                                className="mt-2"
-                                            >
-                                                <ExternalLink className="mr-1 h-4 w-4" />
-                                                View
-                                            </Button>
                                         </div>
                                     </div>
-                                </div>
-                            ))}
+                                ))}
+                            </div>
                         </div>
-                    </div>
+                    )}
 
-                    {/* Transactions */}
+                    {/* Recent Transactions */}
                     <div className="space-y-4">
                         <h2 className="flex items-center gap-2 font-semibold text-foreground">
-                            <RefreshCw className="h-5 w-5 text-accent" />
-                            Recent Transactions
+                            <RefreshCw className="h-5 w-5 text-primary" />
+                            Evidence Transactions
                         </h2>
                         <div className="card-elevated overflow-hidden rounded-xl border border-border">
                             <table className="w-full">
                                 <thead>
                                     <tr className="border-b border-border bg-muted/30">
-                                        <th className="p-4 text-left text-xs font-semibold text-muted-foreground uppercase">
-                                            Transaction ID
-                                        </th>
-                                        <th className="p-4 text-left text-xs font-semibold text-muted-foreground uppercase">
-                                            Type
-                                        </th>
-                                        <th className="p-4 text-left text-xs font-semibold text-muted-foreground uppercase">
-                                            Evidence
-                                        </th>
-                                        <th className="p-4 text-left text-xs font-semibold text-muted-foreground uppercase">
-                                            From / To
-                                        </th>
-                                        <th className="p-4 text-left text-xs font-semibold text-muted-foreground uppercase">
-                                            Status
-                                        </th>
+                                        {[
+                                            'Transaction Hash',
+                                            'Evidence',
+                                            'Uploader',
+                                            'Contract',
+                                            'Registered',
+                                            'Status',
+                                        ].map((h) => (
+                                            <th
+                                                key={h}
+                                                className="p-4 text-left text-xs font-semibold text-muted-foreground uppercase"
+                                            >
+                                                {h}
+                                            </th>
+                                        ))}
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-border">
-                                    {transactions.map((tx) => {
-                                        const config =
-                                            typeConfig[
-                                                tx.type as keyof typeof typeConfig
-                                            ];
-                                        const Icon = config.icon;
-
-                                        return (
-                                            <tr
-                                                key={tx.id}
-                                                className="transition-colors hover:bg-muted/20"
+                                    {transactions.length === 0 && (
+                                        <tr>
+                                            <td
+                                                colSpan={6}
+                                                className="p-8 text-center text-sm text-muted-foreground"
                                             >
-                                                <td className="p-4">
-                                                    <span className="font-mono text-sm text-foreground">
-                                                        {tx.id}
-                                                    </span>
-                                                    <p className="text-xs text-muted-foreground">
-                                                        {tx.timestamp}
-                                                    </p>
-                                                </td>
-                                                <td className="p-4">
-                                                    <span
-                                                        className={cn(
-                                                            'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium',
-                                                            config.color,
+                                                No blockchain transactions
+                                                found.
+                                            </td>
+                                        </tr>
+                                    )}
+                                    {transactions.map((tx) => (
+                                        <tr
+                                            key={tx.tx_hash}
+                                            className="transition-colors hover:bg-muted/20"
+                                        >
+                                            <td className="p-4">
+                                                <div className="flex items-center gap-1">
+                                                    <span className="font-mono text-xs text-foreground">
+                                                        {tx.tx_hash.slice(
+                                                            0,
+                                                            12,
                                                         )}
+                                                        ...
+                                                        {tx.tx_hash.slice(-6)}
+                                                    </span>
+                                                    <button
+                                                        onClick={() =>
+                                                            copyToClipboard(
+                                                                tx.tx_hash,
+                                                                'Transaction hash',
+                                                            )
+                                                        }
+                                                        className="text-muted-foreground hover:text-foreground"
                                                     >
-                                                        <Icon className="h-3.5 w-3.5" />
-                                                        {config.label}
+                                                        <Copy className="h-3 w-3" />
+                                                    </button>
+                                                </div>
+                                            </td>
+                                            <td className="p-4">
+                                                <p className="font-mono text-sm text-foreground">
+                                                    {tx.evidence_number}
+                                                </p>
+                                                <p className="text-xs text-muted-foreground">
+                                                    Case {tx.case_number}
+                                                </p>
+                                            </td>
+                                            <td className="p-4">
+                                                <span className="text-sm text-foreground">
+                                                    {tx.uploader}
+                                                </span>
+                                            </td>
+                                            <td className="p-4">
+                                                <div className="flex items-center gap-1">
+                                                    <span className="font-mono text-xs text-muted-foreground">
+                                                        {tx.to.slice(0, 10)}...
                                                     </span>
-                                                </td>
-                                                <td className="p-4">
-                                                    <span className="font-mono text-sm text-foreground">
-                                                        {tx.evidenceId}
+                                                    <LinkIcon className="h-3 w-3 text-muted-foreground" />
+                                                </div>
+                                            </td>
+                                            <td className="p-4">
+                                                <span className="text-xs text-muted-foreground">
+                                                    {tx.blockchain_registered_at
+                                                        ? formatDate(
+                                                              tx.blockchain_registered_at,
+                                                          )
+                                                        : '—'}
+                                                </span>
+                                            </td>
+                                            <td className="p-4">
+                                                <div className="flex items-center gap-1.5">
+                                                    <CheckCircle2 className="h-4 w-4 text-green-500" />
+                                                    <span className="text-sm font-medium text-green-600 dark:text-green-400">
+                                                        Confirmed
                                                     </span>
-                                                </td>
-                                                <td className="p-4">
-                                                    <div className="space-y-1">
-                                                        <p className="text-xs text-muted-foreground">
-                                                            From:{' '}
-                                                            <span className="font-mono">
-                                                                {tx.from}
-                                                            </span>
-                                                        </p>
-                                                        <p className="text-xs text-muted-foreground">
-                                                            To:{' '}
-                                                            <span className="font-mono">
-                                                                {tx.to}
-                                                            </span>
-                                                        </p>
-                                                    </div>
-                                                </td>
-                                                <td className="p-4">
-                                                    <div className="flex items-center gap-2">
-                                                        <CheckCircle2 className="h-4 w-4 text-primary" />
-                                                        <div>
-                                                            <p className="text-sm font-medium text-primary">
-                                                                Confirmed
-                                                            </p>
-                                                            <p className="text-xs text-muted-foreground">
-                                                                {tx.confirmations.toLocaleString()}{' '}
-                                                                confirmations
-                                                            </p>
-                                                        </div>
-                                                    </div>
-                                                </td>
-                                            </tr>
-                                        );
-                                    })}
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    ))}
                                 </tbody>
                             </table>
                         </div>

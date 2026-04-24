@@ -56,11 +56,11 @@ const mainNavItems: NavItem[] = [
         href: '/audit-trail',
         icon: Clock10Icon,
     },
-    {
+    /*  {
         title: 'Chain of Custody',
         href: '/chain-of-custody',
         icon: FileBadge,
-    },
+    }, */
 ];
 
 const footerNavItems: NavItem[] = [
