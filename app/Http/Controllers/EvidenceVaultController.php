@@ -76,7 +76,7 @@ class EvidenceVaultController extends Controller
                 $txExists = false;
 
                 try {
-                    // ✅ STEP 1: Always check transaction first
+                    //  STEP 1: Always check transaction first
                     if ($evidence->blockchain_tx_hash) {
                         $receipt = $this->blockchain->getTransactionReceipt(
                             $evidence->blockchain_tx_hash
@@ -87,7 +87,7 @@ class EvidenceVaultController extends Controller
                         }
                     }
 
-                    // ✅ STEP 2: Only verify contract if tx exists
+                    //  STEP 2: Only verify contract if tx exists
                     if ($txExists && $evidence->is_on_chain) {
                         $onChain = $this->blockchain->verifyEvidence(
                             $evidence->evidence_number,
@@ -102,7 +102,7 @@ class EvidenceVaultController extends Controller
                     ]);
                 }
 
-                // ✅ STEP 3: Final decision
+                //  STEP 3: Final decision
                 $verified = $txExists && $onChain;
 
                 $result = [
