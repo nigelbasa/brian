@@ -7,19 +7,6 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
 
-/**
- * BlockchainService
- *
- * Communicates with an EVM-compatible node (Infura, Alchemy, local Hardhat, etc.)
- * via JSON-RPC to register evidence on the EvidenceVault smart contract.
- *
- * Required .env keys:
- *   BLOCKCHAIN_RPC_URL        = https://polygon-mumbai.infura.io/v3/YOUR_KEY
- *   BLOCKCHAIN_CHAIN_ID       = 80001          (Mumbai testnet)
- *   BLOCKCHAIN_CONTRACT_ADDR  = 0xYourContract
- *   BLOCKCHAIN_WALLET_ADDRESS = 0xYourWallet
- *   BLOCKCHAIN_PRIVATE_KEY    = 0xYourPrivateKey
- */
 class BlockchainService
 {
     private string $rpcUrl;
@@ -28,9 +15,11 @@ class BlockchainService
     private string $walletAddress;
     private string $privateKey;
 
-    // registerEvidence(string,string,bytes32,string) function selector
-    // keccak256("registerEvidence(string,string,bytes32,string)")[0..4]
-    private const FUNCTION_SELECTOR = '0x8b3d1b1e';
+    // Selectors computed via ethers.id()
+    private const SEL_REGISTER_EVIDENCE = '0xe15f44c9'; // registerEvidence(string,string,bytes32,string)
+    private const SEL_VERIFY_EVIDENCE   = '0xda0fd286'; // verifyEvidence(string,bytes32)
+    private const SEL_IS_REGISTERED     = '0xc822d7f0'; // isRegistered(string)
+    private const SEL_GET_EVIDENCE      = '0xb16c6ee7'; // getEvidence(string)
 
     public function __construct()
     {
@@ -43,19 +32,11 @@ class BlockchainService
 
     // ── Public API ────────────────────────────────────────────────────────────
 
-    /**
-     * Register evidence on the blockchain.
-     * Returns the transaction hash on success.
-     *
-     * @throws RuntimeException on failure
-     */
     public function registerEvidence(Evidence $evidence): string
     {
-        // Use the primary file's SHA-256 hash
         $hexHash  = $evidence->files[0]['sha256_hash'] ?? '';
         $fileHash = $this->hashToBytes32($hexHash);
 
-        // Build and send the transaction
         $txHash = $this->sendTransaction(
             $this->encodeRegisterEvidence(
                 $evidence->evidence_number,
@@ -73,19 +54,49 @@ class BlockchainService
         return $txHash;
     }
 
-    /**
-     * Verify a file hash against the on-chain record.
-     */
     public function verifyEvidence(string $evidenceNumber, string $hexHash): bool
     {
         $fileHash = $this->hashToBytes32($hexHash);
-
         $callData = $this->encodeVerifyEvidence($evidenceNumber, $fileHash);
+        $result   = $this->ethCall($callData);
 
-        $result = $this->ethCall($callData);
-
-        // Result is a 32-byte bool — non-zero means true
         return hexdec(ltrim($result, '0x')) === 1;
+    }
+
+    public function isRegistered(string $evidenceNumber): bool
+    {
+        $callData = self::SEL_IS_REGISTERED . $this->abiEncodeTuple([
+            ['type' => 'string', 'value' => $evidenceNumber],
+        ]);
+
+        try {
+            $result = $this->ethCall($callData);
+            return hexdec(ltrim($result, '0x')) === 1;
+        } catch (\Throwable $e) {
+            return false;
+        }
+    }
+
+    public function getTransactionReceipt(string $txHash): ?array
+    {
+        $response = Http::withHeaders(['Content-Type' => 'application/json'])
+            ->post($this->rpcUrl, [
+                'jsonrpc' => '2.0',
+                'method'  => 'eth_getTransactionReceipt',
+                'params'  => [$txHash],
+                'id'      => 1,
+            ]);
+
+        $result = $response->json('result');
+
+        if (!$result) return null;
+
+        return [
+            'block_number' => hexdec($result['blockNumber']),
+            'block_hash'   => $result['blockHash'],
+            'gas_used'     => hexdec($result['gasUsed']),
+            'status'       => hexdec($result['status']) === 1 ? 1 : 0,
+        ];
     }
 
     // ── Transaction building ──────────────────────────────────────────────────
@@ -107,35 +118,24 @@ class BlockchainService
         return $this->sendRawTransaction($rawTx);
     }
 
-    /**
-     * Encode the registerEvidence function call.
-     * ABI encoding: selector + (string, string, bytes32, string)
-     */
     private function encodeRegisterEvidence(
         string $evidenceNumber,
         string $caseNumber,
         string $fileHashBytes32,
         string $category,
     ): string {
-        // We use a helper PHP ABI encoder (see below).
-        // For production use web3.php or ethabi libraries.
-        $encoded = self::FUNCTION_SELECTOR
+        return self::SEL_REGISTER_EVIDENCE
             . $this->abiEncodeTuple([
                 ['type' => 'string',  'value' => $evidenceNumber],
                 ['type' => 'string',  'value' => $caseNumber],
                 ['type' => 'bytes32', 'value' => $fileHashBytes32],
                 ['type' => 'string',  'value' => $category],
             ]);
-
-        return $encoded;
     }
 
     private function encodeVerifyEvidence(string $evidenceNumber, string $fileHashBytes32): string
     {
-        // keccak256("verifyEvidence(string,bytes32)")[0..4] = 0x... compute via ethers
-        $selector = '0xa1c36dab';
-
-        return $selector . $this->abiEncodeTuple([
+        return self::SEL_VERIFY_EVIDENCE . $this->abiEncodeTuple([
             ['type' => 'string',  'value' => $evidenceNumber],
             ['type' => 'bytes32', 'value' => $fileHashBytes32],
         ]);
@@ -145,12 +145,10 @@ class BlockchainService
 
     private function getTransactionCount(): string
     {
-        $result = $this->rpcCall('eth_getTransactionCount', [
+        return $this->rpcCall('eth_getTransactionCount', [
             $this->walletAddress,
             'latest',
         ]);
-
-        return $result;
     }
 
     private function getGasPrice(): string
@@ -196,13 +194,6 @@ class BlockchainService
 
     // ── Transaction signing ───────────────────────────────────────────────────
 
-    /**
-     * Build and sign a raw EIP-155 transaction.
-     * Requires the kornrunner/keccak and kornrunner/ethereum-offline-raw-tx
-     * packages, or use web3p/ethereum-tx.
-     *
-     * composer require web3p/ethereum-tx
-     */
     private function buildRawTransaction(
         string $nonce,
         string $gasPrice,
@@ -210,7 +201,6 @@ class BlockchainService
         string $to,
         string $data,
     ): string {
-        // web3p/ethereum-tx
         $transaction = new \Web3p\EthereumTx\Transaction([
             'nonce'    => $nonce,
             'gasPrice' => $gasPrice,
@@ -227,23 +217,24 @@ class BlockchainService
         return '0x' . $signed;
     }
 
-    // ── ABI encoding (minimal, covers string + bytes32) ───────────────────────
+    // ── ABI encoding ──────────────────────────────────────────────────────────
 
-    /**
-     * Minimal ABI tuple encoder for (string, string, bytes32, string).
-     * For production with complex types, use web3.php's ABI encoder.
-     */
     private function abiEncodeTuple(array $params): string
     {
-        $headSize    = count($params) * 32; // each head slot = 32 bytes
-        $heads       = '';
-        $tails       = '';
-        $tailOffset  = $headSize;
+        $headSize   = count($params) * 32;
+        $heads      = '';
+        $tails      = '';
+        $tailOffset = $headSize;
 
         foreach ($params as $param) {
             if ($param['type'] === 'bytes32') {
-                // Static — goes directly in head, right-padded
-                $heads .= str_pad(ltrim($param['value'], '0x'), 64, '0', STR_PAD_RIGHT);
+                // Static — LEFT-padded (correct EVM ABI encoding)
+                $heads .= str_pad(
+                    ltrim($param['value'], '0x'),
+                    64,
+                    '0',
+                    STR_PAD_LEFT  // ← LEFT pad, NOT right
+                );
             } elseif ($param['type'] === 'string') {
                 // Dynamic — head is offset, tail is length + data
                 $heads      .= str_pad(dechex($tailOffset), 64, '0', STR_PAD_LEFT);
@@ -267,7 +258,6 @@ class BlockchainService
 
     private function hashToBytes32(string $hexHash): string
     {
-        // SHA-256 is already 32 bytes / 64 hex chars — just ensure 0x prefix
         return '0x' . ltrim($hexHash, '0x');
     }
 }
