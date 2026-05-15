@@ -75,7 +75,7 @@ export default function Welcome({
                     <h1 className="max-w-3xl text-4xl leading-tight font-bold text-white lg:text-6xl">
                         Digital Evidence
                         <span className="block text-primary">
-                            You Can Trust
+                            You Can Trust NFDA
                         </span>
                     </h1>
                     <p className="mt-6 max-w-xl text-base text-white/60 lg:text-lg">
