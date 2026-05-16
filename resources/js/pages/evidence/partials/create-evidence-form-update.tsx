@@ -42,11 +42,137 @@ interface FileWithHash {
     isCalculating: boolean;
 }
 
+const MAX_FILES = 5;
+const MAX_FILE_SIZE = 2 * 1024 * 1024 * 1024;
+const MIN_COLLECTION_DATE = new Date('1970-01-01T00:00:00');
+const IDENTIFIER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._/ -]*$/;
+const SHA256_PATTERN = /^[a-f0-9]{64}$/i;
+const ALLOWED_EXTENSIONS = [
+    'pdf',
+    'doc',
+    'docx',
+    'txt',
+    'rtf',
+    'odt',
+    'csv',
+    'xls',
+    'xlsx',
+    'ppt',
+    'pptx',
+    'jpg',
+    'jpeg',
+    'png',
+    'gif',
+    'webp',
+    'bmp',
+    'tif',
+    'tiff',
+    'heic',
+    'mp4',
+    'mov',
+    'avi',
+    'mkv',
+    'webm',
+    '3gp',
+    'mp3',
+    'wav',
+    'm4a',
+    'aac',
+    'ogg',
+    'flac',
+    'dd',
+    'e01',
+    'raw',
+    'img',
+    'iso',
+    'aff',
+    'pcap',
+    'pcapng',
+    'cap',
+    'zip',
+    'tar',
+    'gz',
+    '7z',
+    'rar',
+    'db',
+    'sqlite',
+    'sqlite3',
+    'log',
+    'json',
+    'xml',
+] as string[];
+
+const CATEGORY_EXTENSIONS: Record<string, readonly string[]> = {
+    digital_image: [
+        'jpg',
+        'jpeg',
+        'png',
+        'gif',
+        'webp',
+        'bmp',
+        'tif',
+        'tiff',
+        'heic',
+    ],
+    video: ['mp4', 'mov', 'avi', 'mkv', 'webm', '3gp'],
+    document: [
+        'pdf',
+        'doc',
+        'docx',
+        'txt',
+        'rtf',
+        'odt',
+        'csv',
+        'xls',
+        'xlsx',
+        'ppt',
+        'pptx',
+        'json',
+        'xml',
+    ],
+    audio: ['mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac'],
+    disk_image: ['dd', 'e01', 'raw', 'img', 'iso', 'aff'],
+    network_capture: ['pcap', 'pcapng', 'cap'],
+    mobile_data: [
+        'zip',
+        'tar',
+        'gz',
+        '7z',
+        'rar',
+        'db',
+        'sqlite',
+        'sqlite3',
+        'log',
+        'json',
+        'xml',
+    ],
+};
+
+const ACCEPTED_FILE_TYPES = ALLOWED_EXTENSIONS.map((ext) => `.${ext}`).join(
+    ',',
+);
+
+const getFileExtension = (fileName: string) =>
+    fileName.includes('.')
+        ? fileName.split('.').pop()?.toLowerCase() || ''
+        : '';
+
+const formatBytes = (bytes: number) => {
+    if (bytes >= 1024 * 1024 * 1024) {
+        return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`;
+    }
+
+    return `${(bytes / 1024 / 1024).toFixed(2)} MB`;
+};
+
 const CreateEvidenceFormUpdate = () => {
     const [currentStep, setCurrentStep] = React.useState(1);
     const [filesWithHash, setFilesWithHash] = React.useState<FileWithHash[]>(
         [],
     );
+    const [clientErrors, setClientErrors] = React.useState<
+        Record<string, string>
+    >({});
 
     // ── Inertia useForm ───────────────────────────────────────────────────────
     // Files sit directly in useForm state — exactly like the Inertia docs example.
@@ -67,6 +193,174 @@ const CreateEvidenceFormUpdate = () => {
             device_info: '', // sent flat; Laravel reassembles into metadata
             notes: '',
         });
+
+    const getError = (field: string) =>
+        clientErrors[field] ?? (errors as Record<string, string>)[field];
+
+    const validateSingleFile = React.useCallback(
+        (file: File, category = '') => {
+            const extension = getFileExtension(file.name);
+
+            if (file.size <= 0) {
+                return 'Empty evidence files are not allowed.';
+            }
+
+            if (file.size > MAX_FILE_SIZE) {
+                return `Each file must not exceed ${formatBytes(MAX_FILE_SIZE)}.`;
+            }
+
+            if (
+                file.name.length > 255 ||
+                /[\/\\\u0000-\u001f\u007f]/.test(file.name)
+            ) {
+                return 'File names must be under 255 characters and cannot contain path or control characters.';
+            }
+
+            if (!ALLOWED_EXTENSIONS.includes(extension)) {
+                return `The file type .${extension || 'unknown'} is not supported.`;
+            }
+
+            const categoryExtensions = CATEGORY_EXTENSIONS[category];
+            if (categoryExtensions && !categoryExtensions.includes(extension)) {
+                return 'This file type does not match the selected evidence category.';
+            }
+
+            return null;
+        },
+        [],
+    );
+
+    const validateFiles = React.useCallback(
+        (files: File[], category = data.category) => {
+            const nextErrors: Record<string, string> = {};
+
+            if (files.length === 0) {
+                nextErrors.files = 'Please upload at least one evidence file.';
+            }
+
+            if (files.length > MAX_FILES) {
+                nextErrors.files = `You may upload a maximum of ${MAX_FILES} files.`;
+            }
+
+            const seenFingerprints = new Set<string>();
+            files.forEach((file, index) => {
+                const fileError = validateSingleFile(file, category);
+                if (fileError) {
+                    nextErrors[`files.${index}`] = fileError;
+                    nextErrors.files ??= fileError;
+                }
+
+                const fingerprint = `${file.name.toLowerCase()}-${file.size}-${file.lastModified}`;
+                if (seenFingerprints.has(fingerprint)) {
+                    nextErrors[`files.${index}`] =
+                        'Duplicate evidence files are not allowed in the same upload.';
+                    nextErrors.files ??=
+                        'Duplicate evidence files are not allowed in the same upload.';
+                }
+                seenFingerprints.add(fingerprint);
+            });
+
+            const completedHashes = filesWithHash
+                .filter((f) => !f.isCalculating && f.hash)
+                .map((f) => f.hash.toLowerCase());
+            const uniqueHashes = new Set(completedHashes);
+
+            if (completedHashes.some((hash) => !SHA256_PATTERN.test(hash))) {
+                nextErrors.file_hashes =
+                    'Every file must have a valid SHA-256 hash before upload.';
+            }
+
+            if (completedHashes.length !== uniqueHashes.size) {
+                nextErrors.file_hashes =
+                    'Duplicate file hashes are not allowed in the same upload.';
+            }
+
+            return nextErrors;
+        },
+        [data.category, filesWithHash, validateSingleFile],
+    );
+
+    const validateMetadata = React.useCallback(() => {
+        const nextErrors: Record<string, string> = {};
+        const caseNumber = data.case_number.trim();
+        const evidenceNumber = data.evidence_number.trim();
+        const title = data.title.trim();
+        const description = data.description.trim();
+        const collectedBy = data.collected_by.trim();
+        const collectedLocation = data.collected_location.trim();
+
+        if (caseNumber.length < 3) {
+            nextErrors.case_number =
+                'A case number of at least 3 characters is required.';
+        } else if (!IDENTIFIER_PATTERN.test(caseNumber)) {
+            nextErrors.case_number =
+                'Use only letters, numbers, spaces, dots, dashes, underscores, and slashes.';
+        }
+
+        if (evidenceNumber && !IDENTIFIER_PATTERN.test(evidenceNumber)) {
+            nextErrors.evidence_number =
+                'Use only letters, numbers, spaces, dots, dashes, underscores, and slashes.';
+        }
+
+        if (title.length < 3) {
+            nextErrors.title =
+                'An evidence title of at least 3 characters is required.';
+        }
+
+        if (description.length < 10) {
+            nextErrors.description =
+                'A description of at least 10 characters is required.';
+        }
+
+        if (!data.category) {
+            nextErrors.category = 'Select an evidence category.';
+        }
+
+        const collectedDate = data.collected_date
+            ? new Date(data.collected_date)
+            : null;
+        if (!collectedDate || Number.isNaN(collectedDate.getTime())) {
+            nextErrors.collected_date = 'A valid collection date is required.';
+        } else if (collectedDate > new Date()) {
+            nextErrors.collected_date =
+                'The collection date cannot be in the future.';
+        } else if (collectedDate < MIN_COLLECTION_DATE) {
+            nextErrors.collected_date = 'The collection date is too old.';
+        }
+
+        if (collectedBy.length < 2) {
+            nextErrors.collected_by =
+                'The collector name or ID must be at least 2 characters.';
+        }
+
+        if (collectedLocation.length < 3) {
+            nextErrors.collected_location =
+                'The collection location must be at least 3 characters.';
+        }
+
+        if (data.device_info.length > 500) {
+            nextErrors.device_info =
+                'Device information must be 500 characters or fewer.';
+        }
+
+        if (data.notes.length > 2000) {
+            nextErrors.notes = 'Notes must be 2000 characters or fewer.';
+        }
+
+        return nextErrors;
+    }, [data]);
+
+    const applyClientErrors = (nextErrors: Record<string, string>) => {
+        setClientErrors(nextErrors);
+
+        const firstError = Object.values(nextErrors)[0];
+        if (firstError) {
+            toast.error(firstError);
+            return false;
+        }
+
+        return true;
+    };
 
     // ── SHA-256 hash calculation ──────────────────────────────────────────────
 
@@ -115,6 +409,10 @@ const CreateEvidenceFormUpdate = () => {
             }
 
             setFilesWithHash(next);
+            setData(
+                'file_hashes',
+                next.map((f) => f.hash),
+            );
         };
 
         updateHashes();
@@ -126,30 +424,44 @@ const CreateEvidenceFormUpdate = () => {
         });
     }, []);
 
+    const handleFileChange = (files: File[]) => {
+        const nextErrors = validateFiles(files, '');
+        setClientErrors((prev) => {
+            const { files: _files, file_hashes: _fileHashes, ...rest } = prev;
+            return { ...rest, ...nextErrors };
+        });
+
+        if (nextErrors.files) {
+            toast.error(nextErrors.files);
+            return;
+        }
+
+        setData('files', files);
+    };
+
     // ── Step navigation ───────────────────────────────────────────────────────
 
     const handleNextStep = () => {
         if (currentStep === 1) {
-            if (data.files.length === 0) {
-                toast.error('Please upload at least one evidence file');
-                return;
-            }
             if (filesWithHash.some((f) => f.isCalculating || !f.hash)) {
                 toast.error(
                     'Please wait for file hash calculation to complete',
                 );
                 return;
             }
+
+            if (!applyClientErrors(validateFiles(data.files, ''))) {
+                return;
+            }
         }
 
         if (currentStep === 2) {
-            if (
-                !data.case_number ||
-                !data.title ||
-                !data.description ||
-                !data.category
-            ) {
-                toast.error('Please fill in all required fields');
+            const nextErrors = {
+                ...validateMetadata(),
+                ...validateFiles(data.files, data.category),
+            };
+
+            if (!applyClientErrors(nextErrors)) {
                 return;
             }
         }
@@ -166,17 +478,21 @@ const CreateEvidenceFormUpdate = () => {
     const submit = (e: React.FormEvent) => {
         e.preventDefault();
 
-        if (data.files.length === 0) {
-            toast.error('Please upload at least one evidence file');
-            return;
-        }
-
         if (filesWithHash.some((f) => f.isCalculating || !f.hash)) {
             toast.error('File hashes are still being calculated. Please wait.');
             return;
         }
 
-        post(evidence.store(), {
+        const nextErrors = {
+            ...validateMetadata(),
+            ...validateFiles(data.files, data.category),
+        };
+
+        if (!applyClientErrors(nextErrors)) {
+            return;
+        }
+
+        post(evidence.store.url(), {
             preserveScroll: true,
             onSuccess: () => {
                 toast.success('Evidence uploaded and registered successfully!');
@@ -212,11 +528,15 @@ const CreateEvidenceFormUpdate = () => {
 
                         <FileUpload
                             multiple
-                            maxFiles={5}
-                            maxSize={2 * 1024 * 1024 * 1024}
+                            accept={ACCEPTED_FILE_TYPES}
+                            maxFiles={MAX_FILES}
+                            maxSize={MAX_FILE_SIZE}
                             value={data.files}
-                            onValueChange={(files) => setData('files', files)}
+                            onValueChange={handleFileChange}
                             onFileReject={onFileReject}
+                            onFileValidate={(file) =>
+                                validateSingleFile(file, '')
+                            }
                             className="w-full"
                         >
                             <FileUploadDropzone>
@@ -265,6 +585,11 @@ const CreateEvidenceFormUpdate = () => {
                                 ))}
                             </FileUploadList>
                         </FileUpload>
+                        {(getError('files') || getError('file_hashes')) && (
+                            <p className="mt-3 text-xs text-destructive">
+                                {getError('files') || getError('file_hashes')}
+                            </p>
+                        )}
 
                         {/* Hash status */}
                         {filesWithHash.length > 0 && (
@@ -358,9 +683,9 @@ const CreateEvidenceFormUpdate = () => {
                                         }
                                         placeholder="CR-2024-001"
                                     />
-                                    {errors.case_number && (
+                                    {getError('case_number') && (
                                         <p className="text-xs text-destructive">
-                                            {errors.case_number}
+                                            {getError('case_number')}
                                         </p>
                                     )}
                                 </div>
@@ -381,9 +706,9 @@ const CreateEvidenceFormUpdate = () => {
                                         }
                                         placeholder="EVD-CR-2024-0001"
                                     />
-                                    {errors.evidence_number && (
+                                    {getError('evidence_number') && (
                                         <p className="text-xs text-destructive">
-                                            {errors.evidence_number}
+                                            {getError('evidence_number')}
                                         </p>
                                     )}
                                 </div>
@@ -399,9 +724,9 @@ const CreateEvidenceFormUpdate = () => {
                                     }
                                     placeholder="Brief description of evidence"
                                 />
-                                {errors.title && (
+                                {getError('title') && (
                                     <p className="text-xs text-destructive">
-                                        {errors.title}
+                                        {getError('title')}
                                     </p>
                                 )}
                             </div>
@@ -419,9 +744,9 @@ const CreateEvidenceFormUpdate = () => {
                                     placeholder="Detailed description of the evidence"
                                     className="min-h-[100px]"
                                 />
-                                {errors.description && (
+                                {getError('description') && (
                                     <p className="text-xs text-destructive">
-                                        {errors.description}
+                                        {getError('description')}
                                     </p>
                                 )}
                             </div>
@@ -432,9 +757,13 @@ const CreateEvidenceFormUpdate = () => {
                                 </Label>
                                 <Select
                                     value={data.category}
-                                    onValueChange={(value) =>
-                                        setData('category', value)
-                                    }
+                                    onValueChange={(value) => {
+                                        setData('category', value);
+                                        setClientErrors((prev) => ({
+                                            ...prev,
+                                            ...validateFiles(data.files, value),
+                                        }));
+                                    }}
                                 >
                                     <SelectTrigger>
                                         <SelectValue placeholder="Select category" />
@@ -466,9 +795,9 @@ const CreateEvidenceFormUpdate = () => {
                                         </SelectItem>
                                     </SelectContent>
                                 </Select>
-                                {errors.category && (
+                                {getError('category') && (
                                     <p className="text-xs text-destructive">
-                                        {errors.category}
+                                        {getError('category')}
                                     </p>
                                 )}
                             </div>
@@ -489,9 +818,9 @@ const CreateEvidenceFormUpdate = () => {
                                             )
                                         }
                                     />
-                                    {errors.collected_date && (
+                                    {getError('collected_date') && (
                                         <p className="text-xs text-destructive">
-                                            {errors.collected_date}
+                                            {getError('collected_date')}
                                         </p>
                                     )}
                                 </div>
@@ -511,9 +840,9 @@ const CreateEvidenceFormUpdate = () => {
                                         }
                                         placeholder="Officer name or ID"
                                     />
-                                    {errors.collected_by && (
+                                    {getError('collected_by') && (
                                         <p className="text-xs text-destructive">
-                                            {errors.collected_by}
+                                            {getError('collected_by')}
                                         </p>
                                     )}
                                 </div>
@@ -534,9 +863,9 @@ const CreateEvidenceFormUpdate = () => {
                                     }
                                     placeholder="Where evidence was collected"
                                 />
-                                {errors.collected_location && (
+                                {getError('collected_location') && (
                                     <p className="text-xs text-destructive">
-                                        {errors.collected_location}
+                                        {getError('collected_location')}
                                     </p>
                                 )}
                             </div>
@@ -553,6 +882,11 @@ const CreateEvidenceFormUpdate = () => {
                                     }
                                     placeholder="e.g., iPhone 12, Samsung Galaxy S21"
                                 />
+                                {getError('device_info') && (
+                                    <p className="text-xs text-destructive">
+                                        {getError('device_info')}
+                                    </p>
+                                )}
                             </div>
 
                             <div className="space-y-2">
@@ -568,6 +902,11 @@ const CreateEvidenceFormUpdate = () => {
                                     placeholder="Any additional information"
                                     rows={3}
                                 />
+                                {getError('notes') && (
+                                    <p className="text-xs text-destructive">
+                                        {getError('notes')}
+                                    </p>
+                                )}
                             </div>
                         </div>
                     </div>

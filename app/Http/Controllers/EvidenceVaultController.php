@@ -74,6 +74,8 @@ class EvidenceVaultController extends Controller
                 $receipt = null;
                 $onChain = false;
                 $txExists = false;
+                $contractDeployed = $this->blockchain->hasDeployedContract();
+                $verificationError = null;
 
                 try {
                     //  STEP 1: Always check transaction first
@@ -88,7 +90,7 @@ class EvidenceVaultController extends Controller
                     }
 
                     //  STEP 2: Only verify contract if tx exists
-                    if ($txExists && $evidence->is_on_chain) {
+                    if ($contractDeployed && $txExists && $evidence->is_on_chain) {
                         $onChain = $this->blockchain->verifyEvidence(
                             $evidence->evidence_number,
                             $evidence->primary_hash ?? ''
@@ -96,6 +98,8 @@ class EvidenceVaultController extends Controller
                     }
 
                 } catch (\Throwable $e) {
+                    $verificationError = $e->getMessage();
+
                     Log::warning('Blockchain verify failed', [
                         'error'   => $e->getMessage(),
                         'tx_hash' => $evidence->blockchain_tx_hash,
@@ -112,11 +116,12 @@ class EvidenceVaultController extends Controller
                     'on_chain'   => $onChain,
                     'receipt'    => $receipt,
                     'evidence'   => new EvidenceVaultResource($evidence),
-                    'message'    => $verified
-                        ? 'Verified on blockchain'
-                        : ($txExists
-                            ? 'Transaction exists but data mismatch'
-                            : 'Transaction not found on blockchain'),
+                    'message'    => $this->verificationMessage(
+                        verified: $verified,
+                        txExists: $txExists,
+                        contractDeployed: $contractDeployed,
+                        verificationError: $verificationError,
+                    ),
                 ];
             }
         }
@@ -125,6 +130,29 @@ class EvidenceVaultController extends Controller
             'query'  => $query,
             'result' => $result,
         ]);
+    }
+
+    private function verificationMessage(
+        bool $verified,
+        bool $txExists,
+        bool $contractDeployed,
+        ?string $verificationError = null,
+    ): string {
+        if ($verified) {
+            return 'Verified on blockchain';
+        }
+
+        if (! $contractDeployed) {
+            return 'EvidenceVault contract is not deployed at the configured blockchain address';
+        }
+
+        if ($verificationError) {
+            return 'Blockchain verification failed: ' . $verificationError;
+        }
+
+        return $txExists
+            ? 'Transaction exists but data mismatch'
+            : 'Transaction not found on blockchain';
     }
 
  public function store(CreateEvidenceRequest $request)
@@ -145,7 +173,10 @@ class EvidenceVaultController extends Controller
                 'stored_path'   => $path,
                 'mime_type'     => $uploadedFile->getMimeType(),
                 'size'          => $uploadedFile->getSize(),
-                'sha256_hash'   => $request->input("file_hashes.{$index}"),
+                'sha256_hash'   => hash_file(
+                    'sha256',
+                    Storage::disk('local')->path($path),
+                ),
             ];
         }
 
@@ -311,4 +342,3 @@ public function download(Evidence $evidence, int $fileIndex)
     );
 }
 }
-

@@ -7,6 +7,7 @@ use App\Models\AuditTrail;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Password;
 
 class UserController extends Controller
@@ -82,70 +83,51 @@ class UserController extends Controller
 
     public function store(Request $request)
     {
-        $request->validate([
-            'name'        => ['required', 'string', 'max:255'],
-            'national_id' => ['nullable', 'string', 'max:50', 'unique:users,national_id'],
-            'email'       => ['required', 'email', 'unique:users,email'],
-            'phone'       => ['nullable', 'string', 'max:20'],
-            'department'  => ['nullable', 'string', 'max:100'],
-            'status'      => ['required', 'in:active,inactive,suspended'],
-            'role'        => ['required', 'string', 'exists:roles,name'],
-            'password'    => ['required', Password::defaults()],
-        ]);
+        $validated = $this->validateUser($request);
 
         $user = User::create([
-            'name'        => $request->name,
-            'national_id' => $request->national_id,
-            'email'       => $request->email,
-            'phone'       => $request->phone,
-            'department'  => $request->department,
-            'status'      => $request->status,
-            'password'    => Hash::make($request->password),
+            'name'        => $validated['name'],
+            'national_id' => $validated['national_id'] ?? null,
+            'email'       => $validated['email'],
+            'phone'       => $validated['phone'] ?? null,
+            'department'  => $validated['department'] ?? null,
+            'status'      => $validated['status'],
+            'password'    => Hash::make($validated['password']),
         ]);
 
-        $user->addRole($request->role);
+        $user->addRole($validated['role']);
 
         AuditTrail::record(
             action:     'User Created',
             actionType: AuditTrail::TYPE_CREATE,
             target:     $user->email,
             targetType: 'User',
-            details:    "Created user {$user->name} with role {$request->role}",
+            details:    "Created user {$user->name} with role {$validated['role']}",
         );
 
-        //return back()->with('success', 'User created successfully.');
         return to_route('users.index')
-            ->with('success', 'Evidence uploaded and registered on the blockchain!');
+            ->with('success', 'User created successfully.');
     }
 
     public function update(Request $request, User $user)
     {
-        $request->validate([
-            'name'        => ['required', 'string', 'max:255'],
-            'national_id' => ['nullable', 'string', 'max:50', "unique:users,national_id,{$user->id}"],
-            'email'       => ['required', 'email', "unique:users,email,{$user->id}"],
-            'phone'       => ['nullable', 'string', 'max:20'],
-            'department'  => ['nullable', 'string', 'max:100'],
-            'status'      => ['required', 'in:active,inactive,suspended'],
-            'role'        => ['nullable', 'string', 'exists:roles,name'],
-            'password'    => ['nullable', Password::defaults()],
-        ]);
+        $validated = $this->validateUser($request, $user);
 
         $user->update([
-            'name'        => $request->name,
-            'national_id' => $request->national_id,
-            'email'       => $request->email,
-            'phone'       => $request->phone,
-            'department'  => $request->department,
-            'status'      => $request->status,
+            'name'        => $validated['name'],
+            'national_id' => $validated['national_id'] ?? null,
+            'email'       => $validated['email'],
+            'phone'       => $validated['phone'] ?? null,
+            'department'  => $validated['department'] ?? null,
+            'status'      => $validated['status'],
         ]);
 
-        if ($request->filled('password')) {
-            $user->update(['password' => Hash::make($request->password)]);
+        if (! empty($validated['password'])) {
+            $user->update(['password' => Hash::make($validated['password'])]);
         }
 
-        if ($request->filled('role')) {
-            $user->syncRoles([$request->role]);
+        if (! empty($validated['role'])) {
+            $user->syncRoles([$validated['role']]);
         }
 
         AuditTrail::record(
@@ -183,5 +165,89 @@ class UserController extends Controller
         return inertia('users/show', [
             'user' => new UserResource($user->load('roles')),
         ]);
+    }
+
+    private function validateUser(Request $request, ?User $user = null): array
+    {
+        $request->merge([
+            'name'        => $this->normalizeText($request->input('name')),
+            'national_id' => $this->normalizeNationalId($request->input('national_id')),
+            'email'       => strtolower((string) $this->normalizeText($request->input('email'))),
+            'phone'       => $this->normalizePhone($request->input('phone')),
+            'department'  => $this->normalizeText($request->input('department')),
+        ]);
+
+        $userId = $user?->id;
+        $passwordRules = $user
+            ? ['nullable']
+            : ['required'];
+
+        $passwordRules[] = Password::min(10)
+            ->mixedCase()
+            ->numbers()
+            ->symbols();
+
+        return $request->validate([
+            'name'        => ['required', 'string', 'min:2', 'max:255', 'regex:/\A[\pL .\'-]+\z/u'],
+            'national_id' => [
+                'nullable',
+                'string',
+                'min:5',
+                'max:50',
+                'regex:/\A[A-Z0-9][A-Z0-9\/ -]*\z/',
+                Rule::unique('users', 'national_id')->ignore($userId),
+            ],
+            'email'       => [
+                'required',
+                'string',
+                'max:255',
+                'email:rfc',
+                Rule::unique('users', 'email')->ignore($userId),
+            ],
+            'phone'       => ['nullable', 'string', 'min:7', 'max:20', 'regex:/\A\+?[0-9][0-9 ()-]*\z/'],
+            'department'  => ['nullable', 'string', 'min:2', 'max:100', 'regex:/\A[\pL\pN &.,()\/-]+\z/u'],
+            'status'      => ['required', Rule::in([User::STATUS_ACTIVE, User::STATUS_INACTIVE, User::STATUS_SUSPENDED])],
+            'role'        => [$user ? 'nullable' : 'required', 'string', 'exists:roles,name'],
+            'password'    => $passwordRules,
+        ], [
+            'name.regex' => 'Names may only contain letters, spaces, dots, apostrophes, and dashes.',
+            'national_id.regex' => 'National ID may only contain uppercase letters, numbers, spaces, dashes, and slashes.',
+            'email.email' => 'Enter a valid email address.',
+            'phone.regex' => 'Phone numbers may only contain digits, spaces, parentheses, dashes, and an optional leading plus.',
+            'department.regex' => 'Department may only contain letters, numbers, spaces, and common punctuation.',
+            'password.min' => 'Passwords must be at least 10 characters.',
+            'password.mixed' => 'Passwords must include uppercase and lowercase letters.',
+            'password.numbers' => 'Passwords must include at least one number.',
+            'password.symbols' => 'Passwords must include at least one symbol.',
+        ]);
+    }
+
+    private function normalizeText(mixed $value): ?string
+    {
+        if (! is_string($value)) {
+            return null;
+        }
+
+        $value = preg_replace('/\s+/', ' ', trim($value));
+
+        return $value === '' ? null : $value;
+    }
+
+    private function normalizeNationalId(mixed $value): ?string
+    {
+        $value = $this->normalizeText($value);
+
+        return $value ? strtoupper($value) : null;
+    }
+
+    private function normalizePhone(mixed $value): ?string
+    {
+        $value = $this->normalizeText($value);
+
+        if (! $value) {
+            return null;
+        }
+
+        return preg_replace('/\s+/', ' ', $value);
     }
 }

@@ -137,21 +137,134 @@ const breadcrumbs: BreadcrumbItem[] = [
     { title: 'User Management', href: '/users' },
 ];
 
+const NAME_PATTERN = /^[\p{L} .'-]+$/u;
+const NATIONAL_ID_PATTERN = /^[A-Z0-9][A-Z0-9/ -]*$/;
+const PHONE_PATTERN = /^\+?[0-9][0-9 ()-]*$/;
+const DEPARTMENT_PATTERN = /^[\p{L}\p{N} &.,()/-]+$/u;
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const ROLES = ['admin', 'investigator', 'forensic_analyst', 'legal_counsel'];
+const STATUSES = ['active', 'inactive', 'suspended'];
+
 // ── User Form Component ───────────────────────────────────────────────────────
 
 function UserForm({ user, onClose }: { user?: UserItem; onClose: () => void }) {
-    const { data, setData, post, put, processing, errors, reset } = useForm({
-        name: user?.name ?? '',
-        national_id: user?.national_id ?? '',
-        email: user?.email ?? '',
-        phone: user?.phone ?? '',
-        department: user?.department ?? '',
-        status: user?.status ?? 'active',
-        role: user?.roles?.[0]?.name ?? '',
-        password: '',
+    const [clientErrors, setClientErrors] = React.useState<
+        Record<string, string>
+    >({});
+
+    const { data, setData, post, put, processing, errors, reset, transform } =
+        useForm({
+            name: user?.name ?? '',
+            national_id: user?.national_id ?? '',
+            email: user?.email ?? '',
+            phone: user?.phone ?? '',
+            department: user?.department ?? '',
+            status: user?.status ?? 'active',
+            role: user?.roles?.[0]?.name ?? '',
+            password: '',
+        });
+
+    const getError = (field: string) =>
+        clientErrors[field] ?? (errors as Record<string, string>)[field];
+
+    const normalizeForSubmit = () => ({
+        ...data,
+        name: data.name.trim().replace(/\s+/g, ' '),
+        national_id:
+            data.national_id.trim().replace(/\s+/g, ' ').toUpperCase() || '',
+        email: data.email.trim().toLowerCase(),
+        phone: data.phone.trim().replace(/\s+/g, ' '),
+        department: data.department.trim().replace(/\s+/g, ' '),
     });
 
+    const validateForm = () => {
+        const nextErrors: Record<string, string> = {};
+        const name = data.name.trim();
+        const nationalId = data.national_id.trim().toUpperCase();
+        const email = data.email.trim().toLowerCase();
+        const phone = data.phone.trim();
+        const department = data.department.trim();
+        const password = data.password;
+
+        if (name.length < 2) {
+            nextErrors.name = 'Full name must be at least 2 characters.';
+        } else if (!NAME_PATTERN.test(name)) {
+            nextErrors.name =
+                'Names may only contain letters, spaces, dots, apostrophes, and dashes.';
+        }
+
+        if (nationalId) {
+            if (nationalId.length < 5) {
+                nextErrors.national_id =
+                    'National ID must be at least 5 characters.';
+            } else if (!NATIONAL_ID_PATTERN.test(nationalId)) {
+                nextErrors.national_id =
+                    'Use uppercase letters, numbers, spaces, dashes, and slashes only.';
+            }
+        }
+
+        if (!EMAIL_PATTERN.test(email)) {
+            nextErrors.email = 'Enter a valid email address.';
+        }
+
+        if (phone) {
+            const digits = phone.replace(/\D/g, '');
+            if (digits.length < 7) {
+                nextErrors.phone =
+                    'Phone number must contain at least 7 digits.';
+            } else if (phone.length > 20 || !PHONE_PATTERN.test(phone)) {
+                nextErrors.phone =
+                    'Use digits, spaces, parentheses, dashes, and an optional leading plus only.';
+            }
+        }
+
+        if (department) {
+            if (department.length < 2) {
+                nextErrors.department =
+                    'Department must be at least 2 characters.';
+            } else if (!DEPARTMENT_PATTERN.test(department)) {
+                nextErrors.department =
+                    'Department contains unsupported characters.';
+            }
+        }
+
+        if (!ROLES.includes(data.role)) {
+            nextErrors.role = 'Select a valid role.';
+        }
+
+        if (!STATUSES.includes(data.status)) {
+            nextErrors.status = 'Select a valid account status.';
+        }
+
+        if (!user || password) {
+            if (password.length < 10) {
+                nextErrors.password =
+                    'Password must be at least 10 characters.';
+            } else if (!/[a-z]/.test(password) || !/[A-Z]/.test(password)) {
+                nextErrors.password =
+                    'Password must include uppercase and lowercase letters.';
+            } else if (!/[0-9]/.test(password)) {
+                nextErrors.password =
+                    'Password must include at least one number.';
+            } else if (!/[^A-Za-z0-9]/.test(password)) {
+                nextErrors.password =
+                    'Password must include at least one symbol.';
+            }
+        }
+
+        setClientErrors(nextErrors);
+
+        return Object.keys(nextErrors).length === 0;
+    };
+
     const submit = () => {
+        if (!validateForm()) {
+            return;
+        }
+
+        const payload = normalizeForSubmit();
+        transform(() => payload);
+
         if (user) {
             put(`/users/${user.id}`, {
                 onSuccess: () => {
@@ -179,10 +292,18 @@ function UserForm({ user, onClose }: { user?: UserItem; onClose: () => void }) {
                     <Input
                         value={data.name}
                         onChange={(e) => setData('name', e.target.value)}
+                        onBlur={() =>
+                            setData(
+                                'name',
+                                data.name.trim().replace(/\s+/g, ' '),
+                            )
+                        }
                         placeholder="John Smith"
                     />
-                    {errors.name && (
-                        <p className="text-xs text-red-500">{errors.name}</p>
+                    {getError('name') && (
+                        <p className="text-xs text-red-500">
+                            {getError('name')}
+                        </p>
                     )}
                 </div>
                 <div className="space-y-1">
@@ -191,12 +312,23 @@ function UserForm({ user, onClose }: { user?: UserItem; onClose: () => void }) {
                     </label>
                     <Input
                         value={data.national_id}
-                        onChange={(e) => setData('national_id', e.target.value)}
-                        placeholder="ID Number"
+                        onChange={(e) =>
+                            setData('national_id', e.target.value.toUpperCase())
+                        }
+                        onBlur={() =>
+                            setData(
+                                'national_id',
+                                data.national_id
+                                    .trim()
+                                    .replace(/\s+/g, ' ')
+                                    .toUpperCase(),
+                            )
+                        }
+                        placeholder="ID number"
                     />
-                    {errors.national_id && (
+                    {getError('national_id') && (
                         <p className="text-xs text-red-500">
-                            {errors.national_id}
+                            {getError('national_id')}
                         </p>
                     )}
                 </div>
@@ -208,10 +340,15 @@ function UserForm({ user, onClose }: { user?: UserItem; onClose: () => void }) {
                         type="email"
                         value={data.email}
                         onChange={(e) => setData('email', e.target.value)}
+                        onBlur={() =>
+                            setData('email', data.email.trim().toLowerCase())
+                        }
                         placeholder="user@ndfa.gov"
                     />
-                    {errors.email && (
-                        <p className="text-xs text-red-500">{errors.email}</p>
+                    {getError('email') && (
+                        <p className="text-xs text-red-500">
+                            {getError('email')}
+                        </p>
                     )}
                 </div>
                 <div className="space-y-1">
@@ -221,10 +358,18 @@ function UserForm({ user, onClose }: { user?: UserItem; onClose: () => void }) {
                     <Input
                         value={data.phone}
                         onChange={(e) => setData('phone', e.target.value)}
+                        onBlur={() =>
+                            setData(
+                                'phone',
+                                data.phone.trim().replace(/\s+/g, ' '),
+                            )
+                        }
                         placeholder="+1 234 567 890"
                     />
-                    {errors.phone && (
-                        <p className="text-xs text-red-500">{errors.phone}</p>
+                    {getError('phone') && (
+                        <p className="text-xs text-red-500">
+                            {getError('phone')}
+                        </p>
                     )}
                 </div>
                 <div className="space-y-1">
@@ -234,11 +379,17 @@ function UserForm({ user, onClose }: { user?: UserItem; onClose: () => void }) {
                     <Input
                         value={data.department}
                         onChange={(e) => setData('department', e.target.value)}
+                        onBlur={() =>
+                            setData(
+                                'department',
+                                data.department.trim().replace(/\s+/g, ' '),
+                            )
+                        }
                         placeholder="Digital Forensics"
                     />
-                    {errors.department && (
+                    {getError('department') && (
                         <p className="text-xs text-red-500">
-                            {errors.department}
+                            {getError('department')}
                         </p>
                     )}
                 </div>
@@ -266,8 +417,10 @@ function UserForm({ user, onClose }: { user?: UserItem; onClose: () => void }) {
                             </SelectItem>
                         </SelectContent>
                     </Select>
-                    {errors.role && (
-                        <p className="text-xs text-red-500">{errors.role}</p>
+                    {getError('role') && (
+                        <p className="text-xs text-red-500">
+                            {getError('role')}
+                        </p>
                     )}
                 </div>
                 <div className="space-y-1">
@@ -287,8 +440,10 @@ function UserForm({ user, onClose }: { user?: UserItem; onClose: () => void }) {
                             <SelectItem value="suspended">Suspended</SelectItem>
                         </SelectContent>
                     </Select>
-                    {errors.status && (
-                        <p className="text-xs text-red-500">{errors.status}</p>
+                    {getError('status') && (
+                        <p className="text-xs text-red-500">
+                            {getError('status')}
+                        </p>
                     )}
                 </div>
                 <div className="space-y-1">
@@ -303,9 +458,9 @@ function UserForm({ user, onClose }: { user?: UserItem; onClose: () => void }) {
                         onChange={(e) => setData('password', e.target.value)}
                         placeholder="••••••••"
                     />
-                    {errors.password && (
+                    {getError('password') && (
                         <p className="text-xs text-red-500">
-                            {errors.password}
+                            {getError('password')}
                         </p>
                     )}
                 </div>
@@ -470,7 +625,9 @@ export default function UserManagement({
     const [createOpen, setCreateOpen] = React.useState(false);
     const [editUser, setEditUser] = React.useState<UserItem | null>(null);
 
-    const debounceRef = React.useRef<NodeJS.Timeout>();
+    const debounceRef = React.useRef<ReturnType<typeof setTimeout> | null>(
+        null,
+    );
 
     React.useEffect(() => {
         if (debounceRef.current) clearTimeout(debounceRef.current);

@@ -34,6 +34,8 @@ class BlockchainService
 
     public function registerEvidence(Evidence $evidence): string
     {
+        $this->assertContractDeployed();
+
         $hexHash  = $evidence->files[0]['sha256_hash'] ?? '';
         $fileHash = $this->hashToBytes32($hexHash);
 
@@ -56,6 +58,8 @@ class BlockchainService
 
     public function verifyEvidence(string $evidenceNumber, string $hexHash): bool
     {
+        $this->assertContractDeployed();
+
         $fileHash = $this->hashToBytes32($hexHash);
         $callData = $this->encodeVerifyEvidence($evidenceNumber, $fileHash);
         $result   = $this->ethCall($callData);
@@ -65,6 +69,10 @@ class BlockchainService
 
     public function isRegistered(string $evidenceNumber): bool
     {
+        if (! $this->hasDeployedContract()) {
+            return false;
+        }
+
         $callData = self::SEL_IS_REGISTERED . $this->abiEncodeTuple([
             ['type' => 'string', 'value' => $evidenceNumber],
         ]);
@@ -74,6 +82,36 @@ class BlockchainService
             return hexdec(ltrim($result, '0x')) === 1;
         } catch (\Throwable $e) {
             return false;
+        }
+    }
+
+    public function hasDeployedContract(): bool
+    {
+        if (empty($this->contractAddress)) {
+            return false;
+        }
+
+        try {
+            $code = $this->rpcCall('eth_getCode', [$this->contractAddress, 'latest']);
+        } catch (\Throwable $e) {
+            Log::warning('Unable to verify blockchain contract deployment', [
+                'contract_address' => $this->contractAddress,
+                'error'            => $e->getMessage(),
+            ]);
+
+            return false;
+        }
+
+        return is_string($code) && $code !== '0x' && $code !== '0x0';
+    }
+
+    private function assertContractDeployed(): void
+    {
+        if (! $this->hasDeployedContract()) {
+            throw new RuntimeException(
+                "No deployed EvidenceVault contract found at {$this->contractAddress} on {$this->rpcUrl}. " .
+                'Deploy the contract and update BLOCKCHAIN_CONTRACT_ADDR before registering or verifying evidence.'
+            );
         }
     }
 
