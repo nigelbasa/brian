@@ -55,3 +55,22 @@ test('evidence uploads store the server calculated hash', function () {
 
     expect($evidence->files[0]['sha256_hash'])->toBe($hash);
 });
+
+test('evidence uploads reject invalid collector and location characters', function () {
+    Storage::fake('local');
+    $this->withoutMiddleware();
+
+    $content = 'trusted report content';
+    $hash = hash('sha256', $content);
+    $file = UploadedFile::fake()->createWithContent('report.pdf', $content);
+    $payload = validEvidencePayload($file, $hash);
+    $payload['collected_by'] = 'Officer <script>';
+    $payload['collected_location'] = 'Evidence room @ HQ';
+
+    $this->from('/evidence-vault/create')
+        ->post(route('evidence.store'), $payload)
+        ->assertRedirect('/evidence-vault/create')
+        ->assertSessionHasErrors(['collected_by', 'collected_location']);
+
+    expect(Evidence::count())->toBe(0);
+});

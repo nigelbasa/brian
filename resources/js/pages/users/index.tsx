@@ -1,10 +1,12 @@
 import { Head, router, useForm } from '@inertiajs/react';
-import {
+import type {
     ColumnDef,
     ColumnFiltersState,
     PaginationState,
     SortingState,
     VisibilityState,
+} from '@tanstack/react-table';
+import {
     flexRender,
     getCoreRowModel,
     useReactTable,
@@ -27,6 +29,19 @@ import {
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
+import {
+    Dialog,
+    DialogContent,
+    DialogHeader,
+    DialogTitle,
+    DialogTrigger,
+} from '@/components/ui/dialog';
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import {
     Select,
@@ -43,19 +58,6 @@ import {
     TableHeader,
     TableRow,
 } from '@/components/ui/table';
-import {
-    Dialog,
-    DialogContent,
-    DialogHeader,
-    DialogTitle,
-    DialogTrigger,
-} from '@/components/ui/dialog';
-import {
-    DropdownMenu,
-    DropdownMenuContent,
-    DropdownMenuItem,
-    DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import AppLayout from '@/layouts/app-layout';
 import { cn } from '@/lib/utils';
 import type { BreadcrumbItem } from '@/types';
@@ -138,12 +140,13 @@ const breadcrumbs: BreadcrumbItem[] = [
 ];
 
 const NAME_PATTERN = /^[\p{L} .'-]+$/u;
-const NATIONAL_ID_PATTERN = /^[A-Z0-9][A-Z0-9/ -]*$/;
+const ZIM_ID_PATTERN = /^\d{2}-\d{6,7}\s?[A-Z]\s?\d{2}$/;
 const PHONE_PATTERN = /^\+?[0-9][0-9 ()-]*$/;
 const DEPARTMENT_PATTERN = /^[\p{L}\p{N} &.,()/-]+$/u;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const ROLES = ['admin', 'investigator', 'forensic_analyst', 'legal_counsel'];
 const STATUSES = ['active', 'inactive', 'suspended'];
+const normalizeSpaces = (value: string) => value.trim().replace(/\s+/g, ' ');
 
 // ── User Form Component ───────────────────────────────────────────────────────
 
@@ -169,92 +172,143 @@ function UserForm({ user, onClose }: { user?: UserItem; onClose: () => void }) {
 
     const normalizeForSubmit = () => ({
         ...data,
-        name: data.name.trim().replace(/\s+/g, ' '),
-        national_id:
-            data.national_id.trim().replace(/\s+/g, ' ').toUpperCase() || '',
+        name: normalizeSpaces(data.name),
+        national_id: normalizeSpaces(data.national_id).toUpperCase() || '',
         email: data.email.trim().toLowerCase(),
-        phone: data.phone.trim().replace(/\s+/g, ' '),
-        department: data.department.trim().replace(/\s+/g, ' '),
+        phone: normalizeSpaces(data.phone),
+        department: normalizeSpaces(data.department),
     });
+
+    const validateField = (
+        field: keyof typeof data,
+        value: string,
+        values = data,
+    ) => {
+        const normalized = value.trim();
+
+        if (field === 'name') {
+            if (normalized.length === 0) return 'Full name is required.';
+            if (normalized.length < 2)
+                return 'Full name must be at least 2 characters.';
+            if (normalized.length > 255)
+                return 'Full name must be 255 characters or fewer.';
+            if (!NAME_PATTERN.test(normalized)) {
+                return 'Names may only contain letters, spaces, dots, apostrophes, and dashes.';
+            }
+        }
+
+        if (field === 'national_id' && normalized) {
+            const nationalId = normalizeSpaces(value).toUpperCase();
+            if (!ZIM_ID_PATTERN.test(nationalId)) {
+                return 'Zimbabwe ID must look like 12-1234567 A 12.';
+            }
+            if (nationalId.length > 50)
+                return 'National ID must be 50 characters or fewer.';
+        }
+
+        if (field === 'email') {
+            const email = normalized.toLowerCase();
+            if (!email) return 'Email is required.';
+            if (email.length > 255)
+                return 'Email must be 255 characters or fewer.';
+            if (!EMAIL_PATTERN.test(email))
+                return 'Enter a valid email address.';
+        }
+
+        if (field === 'phone' && normalized) {
+            const digits = normalized.replace(/\D/g, '');
+            if (digits.length < 7)
+                return 'Phone number must contain at least 7 digits.';
+            if (normalized.length > 20 || !PHONE_PATTERN.test(normalized)) {
+                return 'Use digits, spaces, parentheses, dashes, and an optional leading plus only.';
+            }
+        }
+
+        if (field === 'department' && normalized) {
+            if (normalized.length < 2)
+                return 'Department must be at least 2 characters.';
+            if (normalized.length > 100)
+                return 'Department must be 100 characters or fewer.';
+            if (!DEPARTMENT_PATTERN.test(normalized)) {
+                return 'Department contains unsupported characters.';
+            }
+        }
+
+        if (field === 'role' && !ROLES.includes(value)) {
+            return 'Select a valid role.';
+        }
+
+        if (field === 'status' && !STATUSES.includes(value)) {
+            return 'Select a valid account status.';
+        }
+
+        if (field === 'password' && (!user || value)) {
+            if (value.length < 10)
+                return 'Password must be at least 10 characters.';
+            if (!/[a-z]/.test(value) || !/[A-Z]/.test(value)) {
+                return 'Password must include uppercase and lowercase letters.';
+            }
+            if (!/[0-9]/.test(value))
+                return 'Password must include at least one number.';
+            if (!/[^A-Za-z0-9]/.test(value))
+                return 'Password must include at least one symbol.';
+            if (
+                values.email &&
+                value
+                    .toLowerCase()
+                    .includes(values.email.split('@')[0].toLowerCase())
+            ) {
+                return 'Password cannot contain the email username.';
+            }
+        }
+
+        return '';
+    };
 
     const validateForm = () => {
         const nextErrors: Record<string, string> = {};
-        const name = data.name.trim();
-        const nationalId = data.national_id.trim().toUpperCase();
-        const email = data.email.trim().toLowerCase();
-        const phone = data.phone.trim();
-        const department = data.department.trim();
-        const password = data.password;
 
-        if (name.length < 2) {
-            nextErrors.name = 'Full name must be at least 2 characters.';
-        } else if (!NAME_PATTERN.test(name)) {
-            nextErrors.name =
-                'Names may only contain letters, spaces, dots, apostrophes, and dashes.';
-        }
-
-        if (nationalId) {
-            if (nationalId.length < 5) {
-                nextErrors.national_id =
-                    'National ID must be at least 5 characters.';
-            } else if (!NATIONAL_ID_PATTERN.test(nationalId)) {
-                nextErrors.national_id =
-                    'Use uppercase letters, numbers, spaces, dashes, and slashes only.';
-            }
-        }
-
-        if (!EMAIL_PATTERN.test(email)) {
-            nextErrors.email = 'Enter a valid email address.';
-        }
-
-        if (phone) {
-            const digits = phone.replace(/\D/g, '');
-            if (digits.length < 7) {
-                nextErrors.phone =
-                    'Phone number must contain at least 7 digits.';
-            } else if (phone.length > 20 || !PHONE_PATTERN.test(phone)) {
-                nextErrors.phone =
-                    'Use digits, spaces, parentheses, dashes, and an optional leading plus only.';
-            }
-        }
-
-        if (department) {
-            if (department.length < 2) {
-                nextErrors.department =
-                    'Department must be at least 2 characters.';
-            } else if (!DEPARTMENT_PATTERN.test(department)) {
-                nextErrors.department =
-                    'Department contains unsupported characters.';
-            }
-        }
-
-        if (!ROLES.includes(data.role)) {
-            nextErrors.role = 'Select a valid role.';
-        }
-
-        if (!STATUSES.includes(data.status)) {
-            nextErrors.status = 'Select a valid account status.';
-        }
-
-        if (!user || password) {
-            if (password.length < 10) {
-                nextErrors.password =
-                    'Password must be at least 10 characters.';
-            } else if (!/[a-z]/.test(password) || !/[A-Z]/.test(password)) {
-                nextErrors.password =
-                    'Password must include uppercase and lowercase letters.';
-            } else if (!/[0-9]/.test(password)) {
-                nextErrors.password =
-                    'Password must include at least one number.';
-            } else if (!/[^A-Za-z0-9]/.test(password)) {
-                nextErrors.password =
-                    'Password must include at least one symbol.';
-            }
-        }
+        (
+            [
+                'name',
+                'national_id',
+                'email',
+                'phone',
+                'department',
+                'role',
+                'status',
+                'password',
+            ] as Array<keyof typeof data>
+        ).forEach((field) => {
+            const error = validateField(field, data[field], data);
+            if (error) nextErrors[field] = error;
+        });
 
         setClientErrors(nextErrors);
 
         return Object.keys(nextErrors).length === 0;
+    };
+
+    const updateField = (field: keyof typeof data, value: string) => {
+        const nextValue =
+            field === 'national_id'
+                ? value.toUpperCase()
+                : field === 'email'
+                  ? value.trim().toLowerCase()
+                  : value;
+        const nextData = { ...data, [field]: nextValue };
+        const error = validateField(field, nextValue, nextData);
+
+        setData(field, nextValue);
+        setClientErrors((prev) => {
+            const next = { ...prev };
+            if (error) {
+                next[field] = error;
+            } else {
+                delete next[field];
+            }
+            return next;
+        });
     };
 
     const submit = () => {
@@ -291,12 +345,10 @@ function UserForm({ user, onClose }: { user?: UserItem; onClose: () => void }) {
                     </label>
                     <Input
                         value={data.name}
-                        onChange={(e) => setData('name', e.target.value)}
+                        maxLength={255}
+                        onChange={(e) => updateField('name', e.target.value)}
                         onBlur={() =>
-                            setData(
-                                'name',
-                                data.name.trim().replace(/\s+/g, ' '),
-                            )
+                            updateField('name', normalizeSpaces(data.name))
                         }
                         placeholder="John Smith"
                     />
@@ -313,18 +365,15 @@ function UserForm({ user, onClose }: { user?: UserItem; onClose: () => void }) {
                     <Input
                         value={data.national_id}
                         onChange={(e) =>
-                            setData('national_id', e.target.value.toUpperCase())
+                            updateField('national_id', e.target.value)
                         }
                         onBlur={() =>
-                            setData(
+                            updateField(
                                 'national_id',
-                                data.national_id
-                                    .trim()
-                                    .replace(/\s+/g, ' ')
-                                    .toUpperCase(),
+                                normalizeSpaces(data.national_id).toUpperCase(),
                             )
                         }
-                        placeholder="ID number"
+                        placeholder="12-1234567 A 12"
                     />
                     {getError('national_id') && (
                         <p className="text-xs text-red-500">
@@ -339,9 +388,13 @@ function UserForm({ user, onClose }: { user?: UserItem; onClose: () => void }) {
                     <Input
                         type="email"
                         value={data.email}
-                        onChange={(e) => setData('email', e.target.value)}
+                        maxLength={255}
+                        onChange={(e) => updateField('email', e.target.value)}
                         onBlur={() =>
-                            setData('email', data.email.trim().toLowerCase())
+                            updateField(
+                                'email',
+                                data.email.trim().toLowerCase(),
+                            )
                         }
                         placeholder="user@ndfa.gov"
                     />
@@ -357,12 +410,10 @@ function UserForm({ user, onClose }: { user?: UserItem; onClose: () => void }) {
                     </label>
                     <Input
                         value={data.phone}
-                        onChange={(e) => setData('phone', e.target.value)}
+                        maxLength={20}
+                        onChange={(e) => updateField('phone', e.target.value)}
                         onBlur={() =>
-                            setData(
-                                'phone',
-                                data.phone.trim().replace(/\s+/g, ' '),
-                            )
+                            updateField('phone', normalizeSpaces(data.phone))
                         }
                         placeholder="+1 234 567 890"
                     />
@@ -378,11 +429,14 @@ function UserForm({ user, onClose }: { user?: UserItem; onClose: () => void }) {
                     </label>
                     <Input
                         value={data.department}
-                        onChange={(e) => setData('department', e.target.value)}
+                        maxLength={100}
+                        onChange={(e) =>
+                            updateField('department', e.target.value)
+                        }
                         onBlur={() =>
-                            setData(
+                            updateField(
                                 'department',
-                                data.department.trim().replace(/\s+/g, ' '),
+                                normalizeSpaces(data.department),
                             )
                         }
                         placeholder="Digital Forensics"
@@ -399,7 +453,7 @@ function UserForm({ user, onClose }: { user?: UserItem; onClose: () => void }) {
                     </label>
                     <Select
                         value={data.role}
-                        onValueChange={(v) => setData('role', v)}
+                        onValueChange={(v) => updateField('role', v)}
                     >
                         <SelectTrigger>
                             <SelectValue placeholder="Select role" />
@@ -429,7 +483,7 @@ function UserForm({ user, onClose }: { user?: UserItem; onClose: () => void }) {
                     </label>
                     <Select
                         value={data.status}
-                        onValueChange={(v) => setData('status', v as any)}
+                        onValueChange={(v) => updateField('status', v)}
                     >
                         <SelectTrigger>
                             <SelectValue placeholder="Select status" />
@@ -455,7 +509,9 @@ function UserForm({ user, onClose }: { user?: UserItem; onClose: () => void }) {
                     <Input
                         type="password"
                         value={data.password}
-                        onChange={(e) => setData('password', e.target.value)}
+                        onChange={(e) =>
+                            updateField('password', e.target.value)
+                        }
                         placeholder="••••••••"
                     />
                     {getError('password') && (

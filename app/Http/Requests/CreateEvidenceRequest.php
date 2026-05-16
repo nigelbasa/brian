@@ -60,8 +60,8 @@ class CreateEvidenceRequest extends FormRequest
             'description'        => ['required', 'string', 'min:10', 'max:5000'],
             'category'           => ['required', 'string', 'in:digital_image,video,document,audio,disk_image,mobile_data,network_capture,other'],
             'collected_date'     => ['required', 'date', 'after_or_equal:1970-01-01', 'before_or_equal:now'],
-            'collected_location' => ['required', 'string', 'min:3', 'max:500'],
-            'collected_by'       => ['required', 'string', 'min:2', 'max:255'],
+            'collected_location' => ['required', 'string', 'min:3', 'max:500', 'regex:/\A[\pL\pN .,\x27()#&\/-]+\z/u'],
+            'collected_by'       => ['required', 'string', 'min:2', 'max:255', 'regex:/\A[\pL\pN .,\x27\/-]+\z/u'],
             'device_info'        => ['nullable', 'string', 'max:500'],
             'notes'              => ['nullable', 'string', 'max:2000'],
         ];
@@ -144,8 +144,10 @@ class CreateEvidenceRequest extends FormRequest
             'collected_date.before_or_equal' => 'The collection date cannot be in the future.',
             'collected_location.required'    => 'A collection location is required.',
             'collected_location.min'         => 'The collection location must be at least 3 characters.',
+            'collected_location.regex'       => 'The collection location contains unsupported characters.',
             'collected_by.required'          => 'The collector name or ID is required.',
             'collected_by.min'               => 'The collector name or ID must be at least 2 characters.',
+            'collected_by.regex'             => 'The collector name or ID may only contain letters, numbers, spaces, dots, commas, apostrophes, dashes, and slashes.',
             'evidence_number.unique'         => 'This evidence number is already in use.',
             'evidence_number.regex'          => 'The evidence number may only contain letters, numbers, spaces, dots, dashes, underscores, and slashes.',
         ];

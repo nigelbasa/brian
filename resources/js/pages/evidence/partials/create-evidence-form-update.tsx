@@ -1,6 +1,5 @@
 'use client';
 
-import * as React from 'react';
 import { useForm } from '@inertiajs/react';
 import {
     Blocks,
@@ -11,9 +10,9 @@ import {
     Shield,
     AlertCircle,
 } from 'lucide-react';
+import * as React from 'react';
 import { toast } from 'sonner';
 
-import { Button } from '@/components/ui/button';
 import {
     FileUpload,
     FileUploadDropzone,
@@ -24,15 +23,9 @@ import {
     FileUploadList,
     FileUploadTrigger,
 } from '@/components/diceui/file-upload';
+import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import {
-    Select,
-    SelectContent,
-    SelectItem,
-    SelectTrigger,
-    SelectValue,
-} from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import evidence from '@/routes/evidence';
 
@@ -46,6 +39,8 @@ const MAX_FILES = 5;
 const MAX_FILE_SIZE = 2 * 1024 * 1024 * 1024;
 const MIN_COLLECTION_DATE = new Date('1970-01-01T00:00:00');
 const IDENTIFIER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._/ -]*$/;
+const PERSON_OR_ID_PATTERN = /^[\p{L}\p{N} .,'/-]+$/u;
+const LOCATION_PATTERN = /^[\p{L}\p{N} .,'()#&/-]+$/u;
 const SHA256_PATTERN = /^[a-f0-9]{64}$/i;
 const ALLOWED_EXTENSIONS = [
     'pdf',
@@ -148,6 +143,17 @@ const CATEGORY_EXTENSIONS: Record<string, readonly string[]> = {
     ],
 };
 
+const EVIDENCE_CATEGORIES = [
+    ['digital_image', 'Digital Image'],
+    ['video', 'Video Recording'],
+    ['document', 'Document'],
+    ['audio', 'Audio Recording'],
+    ['disk_image', 'Disk Image'],
+    ['mobile_data', 'Mobile Device Data'],
+    ['network_capture', 'Network Capture'],
+    ['other', 'Other'],
+] as const;
+
 const ACCEPTED_FILE_TYPES = ALLOWED_EXTENSIONS.map((ext) => `.${ext}`).join(
     ',',
 );
@@ -165,6 +171,29 @@ const formatBytes = (bytes: number) => {
     return `${(bytes / 1024 / 1024).toFixed(2)} MB`;
 };
 
+const formatDateTimeLocal = (date: Date) => {
+    const pad = (value: number) => value.toString().padStart(2, '0');
+
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+};
+
+const clearErrors = (
+    errors: Record<string, string>,
+    keys: string[],
+): Record<string, string> => {
+    const next = { ...errors };
+    keys.forEach((key) => delete next[key]);
+    return next;
+};
+
+const hasPathOrControlCharacter = (value: string) =>
+    Array.from(value).some((character) => {
+        const code = character.charCodeAt(0);
+        return (
+            character === '/' || character === '\\' || code < 32 || code === 127
+        );
+    });
+
 const CreateEvidenceFormUpdate = () => {
     const [currentStep, setCurrentStep] = React.useState(1);
     const [filesWithHash, setFilesWithHash] = React.useState<FileWithHash[]>(
@@ -173,6 +202,10 @@ const CreateEvidenceFormUpdate = () => {
     const [clientErrors, setClientErrors] = React.useState<
         Record<string, string>
     >({});
+    const maxCollectionDate = React.useMemo(
+        () => formatDateTimeLocal(new Date()),
+        [],
+    );
 
     // ── Inertia useForm ───────────────────────────────────────────────────────
     // Files sit directly in useForm state — exactly like the Inertia docs example.
@@ -211,7 +244,7 @@ const CreateEvidenceFormUpdate = () => {
 
             if (
                 file.name.length > 255 ||
-                /[\/\\\u0000-\u001f\u007f]/.test(file.name)
+                hasPathOrControlCharacter(file.name)
             ) {
                 return 'File names must be under 255 characters and cannot contain path or control characters.';
             }
@@ -231,7 +264,7 @@ const CreateEvidenceFormUpdate = () => {
     );
 
     const validateFiles = React.useCallback(
-        (files: File[], category = data.category) => {
+        (files: File[], category = data.category, includeHashes = false) => {
             const nextErrors: Record<string, string> = {};
 
             if (files.length === 0) {
@@ -260,19 +293,24 @@ const CreateEvidenceFormUpdate = () => {
                 seenFingerprints.add(fingerprint);
             });
 
-            const completedHashes = filesWithHash
-                .filter((f) => !f.isCalculating && f.hash)
-                .map((f) => f.hash.toLowerCase());
-            const uniqueHashes = new Set(completedHashes);
+            if (includeHashes) {
+                const completedHashes = filesWithHash
+                    .filter((f) => !f.isCalculating && f.hash)
+                    .map((f) => f.hash.toLowerCase());
+                const uniqueHashes = new Set(completedHashes);
 
-            if (completedHashes.some((hash) => !SHA256_PATTERN.test(hash))) {
-                nextErrors.file_hashes =
-                    'Every file must have a valid SHA-256 hash before upload.';
-            }
+                if (
+                    completedHashes.length !== files.length ||
+                    completedHashes.some((hash) => !SHA256_PATTERN.test(hash))
+                ) {
+                    nextErrors.file_hashes =
+                        'Every file must have a valid SHA-256 hash before upload.';
+                }
 
-            if (completedHashes.length !== uniqueHashes.size) {
-                nextErrors.file_hashes =
-                    'Duplicate file hashes are not allowed in the same upload.';
+                if (completedHashes.length !== uniqueHashes.size) {
+                    nextErrors.file_hashes =
+                        'Duplicate file hashes are not allowed in the same upload.';
+                }
             }
 
             return nextErrors;
@@ -280,75 +318,110 @@ const CreateEvidenceFormUpdate = () => {
         [data.category, filesWithHash, validateSingleFile],
     );
 
+    const validateMetadataField = React.useCallback(
+        (field: keyof typeof data, value: string) => {
+            const normalized = value.trim();
+
+            if (field === 'case_number') {
+                if (normalized.length < 3)
+                    return 'A case number of at least 3 characters is required.';
+                if (normalized.length > 100)
+                    return 'Case number must be 100 characters or fewer.';
+                if (!IDENTIFIER_PATTERN.test(normalized))
+                    return 'Use only letters, numbers, spaces, dots, dashes, underscores, and slashes.';
+            }
+
+            if (field === 'evidence_number' && normalized) {
+                if (normalized.length < 3)
+                    return 'Evidence number must be at least 3 characters.';
+                if (normalized.length > 100)
+                    return 'Evidence number must be 100 characters or fewer.';
+                if (!IDENTIFIER_PATTERN.test(normalized))
+                    return 'Use only letters, numbers, spaces, dots, dashes, underscores, and slashes.';
+            }
+
+            if (field === 'title') {
+                if (normalized.length < 3)
+                    return 'An evidence title of at least 3 characters is required.';
+                if (normalized.length > 255)
+                    return 'Evidence title must be 255 characters or fewer.';
+            }
+
+            if (field === 'description') {
+                if (normalized.length < 10)
+                    return 'A description of at least 10 characters is required.';
+                if (normalized.length > 5000)
+                    return 'Description must be 5000 characters or fewer.';
+            }
+
+            if (field === 'category' && !normalized) {
+                return 'Select an evidence category.';
+            }
+
+            if (field === 'collected_date') {
+                const collectedDate = normalized ? new Date(normalized) : null;
+                if (!collectedDate || Number.isNaN(collectedDate.getTime()))
+                    return 'A valid collection date is required.';
+                if (collectedDate > new Date())
+                    return 'The collection date cannot be in the future.';
+                if (collectedDate < MIN_COLLECTION_DATE)
+                    return 'The collection date is too old.';
+            }
+
+            if (field === 'collected_by') {
+                if (normalized.length < 2)
+                    return 'The collector name or ID must be at least 2 characters.';
+                if (normalized.length > 255)
+                    return 'Collector name or ID must be 255 characters or fewer.';
+                if (!PERSON_OR_ID_PATTERN.test(normalized))
+                    return 'Collector may only contain letters, numbers, spaces, dots, commas, apostrophes, dashes, and slashes.';
+            }
+
+            if (field === 'collected_location') {
+                if (normalized.length < 3)
+                    return 'The collection location must be at least 3 characters.';
+                if (normalized.length > 500)
+                    return 'Collection location must be 500 characters or fewer.';
+                if (!LOCATION_PATTERN.test(normalized))
+                    return 'Location contains unsupported characters.';
+            }
+
+            if (field === 'device_info' && value.length > 500) {
+                return 'Device information must be 500 characters or fewer.';
+            }
+
+            if (field === 'notes' && value.length > 2000) {
+                return 'Notes must be 2000 characters or fewer.';
+            }
+
+            return '';
+        },
+        [],
+    );
+
     const validateMetadata = React.useCallback(() => {
         const nextErrors: Record<string, string> = {};
-        const caseNumber = data.case_number.trim();
-        const evidenceNumber = data.evidence_number.trim();
-        const title = data.title.trim();
-        const description = data.description.trim();
-        const collectedBy = data.collected_by.trim();
-        const collectedLocation = data.collected_location.trim();
 
-        if (caseNumber.length < 3) {
-            nextErrors.case_number =
-                'A case number of at least 3 characters is required.';
-        } else if (!IDENTIFIER_PATTERN.test(caseNumber)) {
-            nextErrors.case_number =
-                'Use only letters, numbers, spaces, dots, dashes, underscores, and slashes.';
-        }
-
-        if (evidenceNumber && !IDENTIFIER_PATTERN.test(evidenceNumber)) {
-            nextErrors.evidence_number =
-                'Use only letters, numbers, spaces, dots, dashes, underscores, and slashes.';
-        }
-
-        if (title.length < 3) {
-            nextErrors.title =
-                'An evidence title of at least 3 characters is required.';
-        }
-
-        if (description.length < 10) {
-            nextErrors.description =
-                'A description of at least 10 characters is required.';
-        }
-
-        if (!data.category) {
-            nextErrors.category = 'Select an evidence category.';
-        }
-
-        const collectedDate = data.collected_date
-            ? new Date(data.collected_date)
-            : null;
-        if (!collectedDate || Number.isNaN(collectedDate.getTime())) {
-            nextErrors.collected_date = 'A valid collection date is required.';
-        } else if (collectedDate > new Date()) {
-            nextErrors.collected_date =
-                'The collection date cannot be in the future.';
-        } else if (collectedDate < MIN_COLLECTION_DATE) {
-            nextErrors.collected_date = 'The collection date is too old.';
-        }
-
-        if (collectedBy.length < 2) {
-            nextErrors.collected_by =
-                'The collector name or ID must be at least 2 characters.';
-        }
-
-        if (collectedLocation.length < 3) {
-            nextErrors.collected_location =
-                'The collection location must be at least 3 characters.';
-        }
-
-        if (data.device_info.length > 500) {
-            nextErrors.device_info =
-                'Device information must be 500 characters or fewer.';
-        }
-
-        if (data.notes.length > 2000) {
-            nextErrors.notes = 'Notes must be 2000 characters or fewer.';
-        }
+        (
+            [
+                'case_number',
+                'evidence_number',
+                'title',
+                'description',
+                'category',
+                'collected_date',
+                'collected_by',
+                'collected_location',
+                'device_info',
+                'notes',
+            ] as Array<keyof typeof data>
+        ).forEach((field) => {
+            const error = validateMetadataField(field, data[field] as string);
+            if (error) nextErrors[field] = error;
+        });
 
         return nextErrors;
-    }, [data]);
+    }, [data, validateMetadataField]);
 
     const applyClientErrors = (nextErrors: Record<string, string>) => {
         setClientErrors(nextErrors);
@@ -360,6 +433,24 @@ const CreateEvidenceFormUpdate = () => {
         }
 
         return true;
+    };
+
+    const normalizeSpaces = (value: string) =>
+        value.trim().replace(/\s+/g, ' ');
+
+    const updateMetadataField = (field: keyof typeof data, value: string) => {
+        setData(field, value);
+
+        const error = validateMetadataField(field, value);
+        setClientErrors((prev) => {
+            const next = { ...prev };
+            if (error) {
+                next[field] = error;
+            } else {
+                delete next[field];
+            }
+            return next;
+        });
     };
 
     // ── SHA-256 hash calculation ──────────────────────────────────────────────
@@ -425,9 +516,9 @@ const CreateEvidenceFormUpdate = () => {
     }, []);
 
     const handleFileChange = (files: File[]) => {
-        const nextErrors = validateFiles(files, '');
+        const nextErrors = validateFiles(files, '', false);
         setClientErrors((prev) => {
-            const { files: _files, file_hashes: _fileHashes, ...rest } = prev;
+            const rest = clearErrors(prev, ['files', 'file_hashes']);
             return { ...rest, ...nextErrors };
         });
 
@@ -443,14 +534,7 @@ const CreateEvidenceFormUpdate = () => {
 
     const handleNextStep = () => {
         if (currentStep === 1) {
-            if (filesWithHash.some((f) => f.isCalculating || !f.hash)) {
-                toast.error(
-                    'Please wait for file hash calculation to complete',
-                );
-                return;
-            }
-
-            if (!applyClientErrors(validateFiles(data.files, ''))) {
+            if (!applyClientErrors(validateFiles(data.files, '', false))) {
                 return;
             }
         }
@@ -458,7 +542,7 @@ const CreateEvidenceFormUpdate = () => {
         if (currentStep === 2) {
             const nextErrors = {
                 ...validateMetadata(),
-                ...validateFiles(data.files, data.category),
+                ...validateFiles(data.files, data.category, false),
             };
 
             if (!applyClientErrors(nextErrors)) {
@@ -485,7 +569,7 @@ const CreateEvidenceFormUpdate = () => {
 
         const nextErrors = {
             ...validateMetadata(),
-            ...validateFiles(data.files, data.category),
+            ...validateFiles(data.files, data.category, true),
         };
 
         if (!applyClientErrors(nextErrors)) {
@@ -640,12 +724,7 @@ const CreateEvidenceFormUpdate = () => {
                         <Button
                             type="button"
                             onClick={handleNextStep}
-                            disabled={
-                                data.files.length === 0 ||
-                                filesWithHash.some(
-                                    (f) => f.isCalculating || !f.hash,
-                                )
-                            }
+                            disabled={data.files.length === 0}
                         >
                             Next: Add Metadata
                         </Button>
@@ -676,11 +755,20 @@ const CreateEvidenceFormUpdate = () => {
                                         id="case_number"
                                         value={data.case_number}
                                         onChange={(e) =>
-                                            setData(
+                                            updateMetadataField(
                                                 'case_number',
                                                 e.target.value,
                                             )
                                         }
+                                        onBlur={() =>
+                                            updateMetadataField(
+                                                'case_number',
+                                                normalizeSpaces(
+                                                    data.case_number,
+                                                ),
+                                            )
+                                        }
+                                        maxLength={100}
                                         placeholder="CR-2024-001"
                                     />
                                     {getError('case_number') && (
@@ -699,11 +787,20 @@ const CreateEvidenceFormUpdate = () => {
                                         id="evidence_number"
                                         value={data.evidence_number}
                                         onChange={(e) =>
-                                            setData(
+                                            updateMetadataField(
                                                 'evidence_number',
                                                 e.target.value,
                                             )
                                         }
+                                        onBlur={() =>
+                                            updateMetadataField(
+                                                'evidence_number',
+                                                normalizeSpaces(
+                                                    data.evidence_number,
+                                                ),
+                                            )
+                                        }
+                                        maxLength={100}
                                         placeholder="EVD-CR-2024-0001"
                                     />
                                     {getError('evidence_number') && (
@@ -720,8 +817,18 @@ const CreateEvidenceFormUpdate = () => {
                                     id="title"
                                     value={data.title}
                                     onChange={(e) =>
-                                        setData('title', e.target.value)
+                                        updateMetadataField(
+                                            'title',
+                                            e.target.value,
+                                        )
                                     }
+                                    onBlur={() =>
+                                        updateMetadataField(
+                                            'title',
+                                            normalizeSpaces(data.title),
+                                        )
+                                    }
+                                    maxLength={255}
                                     placeholder="Brief description of evidence"
                                 />
                                 {getError('title') && (
@@ -739,10 +846,20 @@ const CreateEvidenceFormUpdate = () => {
                                     id="description"
                                     value={data.description}
                                     onChange={(e) =>
-                                        setData('description', e.target.value)
+                                        updateMetadataField(
+                                            'description',
+                                            e.target.value,
+                                        )
+                                    }
+                                    onBlur={() =>
+                                        updateMetadataField(
+                                            'description',
+                                            normalizeSpaces(data.description),
+                                        )
                                     }
                                     placeholder="Detailed description of the evidence"
                                     className="min-h-[100px]"
+                                    maxLength={5000}
                                 />
                                 {getError('description') && (
                                     <p className="text-xs text-destructive">
@@ -755,46 +872,39 @@ const CreateEvidenceFormUpdate = () => {
                                 <Label htmlFor="category">
                                     Evidence Category *
                                 </Label>
-                                <Select
+                                <select
+                                    id="category"
                                     value={data.category}
-                                    onValueChange={(value) => {
-                                        setData('category', value);
-                                        setClientErrors((prev) => ({
-                                            ...prev,
-                                            ...validateFiles(data.files, value),
-                                        }));
+                                    onChange={(e) => {
+                                        const value = e.target.value;
+                                        updateMetadataField('category', value);
+                                        setClientErrors((prev) => {
+                                            const rest = clearErrors(prev, [
+                                                'files',
+                                                'file_hashes',
+                                            ]);
+
+                                            return {
+                                                ...rest,
+                                                ...validateFiles(
+                                                    data.files,
+                                                    value,
+                                                    false,
+                                                ),
+                                            };
+                                        });
                                     }}
+                                    className="h-9 w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-xs transition-[color,box-shadow] outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
                                 >
-                                    <SelectTrigger>
-                                        <SelectValue placeholder="Select category" />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        <SelectItem value="digital_image">
-                                            Digital Image
-                                        </SelectItem>
-                                        <SelectItem value="video">
-                                            Video Recording
-                                        </SelectItem>
-                                        <SelectItem value="document">
-                                            Document
-                                        </SelectItem>
-                                        <SelectItem value="audio">
-                                            Audio Recording
-                                        </SelectItem>
-                                        <SelectItem value="disk_image">
-                                            Disk Image
-                                        </SelectItem>
-                                        <SelectItem value="mobile_data">
-                                            Mobile Device Data
-                                        </SelectItem>
-                                        <SelectItem value="network_capture">
-                                            Network Capture
-                                        </SelectItem>
-                                        <SelectItem value="other">
-                                            Other
-                                        </SelectItem>
-                                    </SelectContent>
-                                </Select>
+                                    <option value="">Select category</option>
+                                    {EVIDENCE_CATEGORIES.map(
+                                        ([value, label]) => (
+                                            <option key={value} value={value}>
+                                                {label}
+                                            </option>
+                                        ),
+                                    )}
+                                </select>
                                 {getError('category') && (
                                     <p className="text-xs text-destructive">
                                         {getError('category')}
@@ -812,11 +922,13 @@ const CreateEvidenceFormUpdate = () => {
                                         type="datetime-local"
                                         value={data.collected_date}
                                         onChange={(e) =>
-                                            setData(
+                                            updateMetadataField(
                                                 'collected_date',
                                                 e.target.value,
                                             )
                                         }
+                                        min="1970-01-01T00:00"
+                                        max={maxCollectionDate}
                                     />
                                     {getError('collected_date') && (
                                         <p className="text-xs text-destructive">
@@ -833,11 +945,20 @@ const CreateEvidenceFormUpdate = () => {
                                         id="collected_by"
                                         value={data.collected_by}
                                         onChange={(e) =>
-                                            setData(
+                                            updateMetadataField(
                                                 'collected_by',
                                                 e.target.value,
                                             )
                                         }
+                                        onBlur={() =>
+                                            updateMetadataField(
+                                                'collected_by',
+                                                normalizeSpaces(
+                                                    data.collected_by,
+                                                ),
+                                            )
+                                        }
+                                        maxLength={255}
                                         placeholder="Officer name or ID"
                                     />
                                     {getError('collected_by') && (
@@ -856,11 +977,20 @@ const CreateEvidenceFormUpdate = () => {
                                     id="collected_location"
                                     value={data.collected_location}
                                     onChange={(e) =>
-                                        setData(
+                                        updateMetadataField(
                                             'collected_location',
                                             e.target.value,
                                         )
                                     }
+                                    onBlur={() =>
+                                        updateMetadataField(
+                                            'collected_location',
+                                            normalizeSpaces(
+                                                data.collected_location,
+                                            ),
+                                        )
+                                    }
+                                    maxLength={500}
                                     placeholder="Where evidence was collected"
                                 />
                                 {getError('collected_location') && (
@@ -878,8 +1008,18 @@ const CreateEvidenceFormUpdate = () => {
                                     id="device_info"
                                     value={data.device_info}
                                     onChange={(e) =>
-                                        setData('device_info', e.target.value)
+                                        updateMetadataField(
+                                            'device_info',
+                                            e.target.value,
+                                        )
                                     }
+                                    onBlur={() =>
+                                        updateMetadataField(
+                                            'device_info',
+                                            normalizeSpaces(data.device_info),
+                                        )
+                                    }
+                                    maxLength={500}
                                     placeholder="e.g., iPhone 12, Samsung Galaxy S21"
                                 />
                                 {getError('device_info') && (
@@ -897,10 +1037,20 @@ const CreateEvidenceFormUpdate = () => {
                                     id="notes"
                                     value={data.notes}
                                     onChange={(e) =>
-                                        setData('notes', e.target.value)
+                                        updateMetadataField(
+                                            'notes',
+                                            e.target.value,
+                                        )
+                                    }
+                                    onBlur={() =>
+                                        updateMetadataField(
+                                            'notes',
+                                            normalizeSpaces(data.notes),
+                                        )
                                     }
                                     placeholder="Any additional information"
                                     rows={3}
+                                    maxLength={2000}
                                 />
                                 {getError('notes') && (
                                     <p className="text-xs text-destructive">

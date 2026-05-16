@@ -194,7 +194,7 @@ class UserController extends Controller
                 'string',
                 'min:5',
                 'max:50',
-                'regex:/\A[A-Z0-9][A-Z0-9\/ -]*\z/',
+                'regex:/\A\d{2}-\d{6,7}\s?[A-Z]\s?\d{2}\z/',
                 Rule::unique('users', 'national_id')->ignore($userId),
             ],
             'email'       => [
@@ -211,7 +211,7 @@ class UserController extends Controller
             'password'    => $passwordRules,
         ], [
             'name.regex' => 'Names may only contain letters, spaces, dots, apostrophes, and dashes.',
-            'national_id.regex' => 'National ID may only contain uppercase letters, numbers, spaces, dashes, and slashes.',
+            'national_id.regex' => 'Zimbabwe ID must look like 12-1234567 A 12.',
             'email.email' => 'Enter a valid email address.',
             'phone.regex' => 'Phone numbers may only contain digits, spaces, parentheses, dashes, and an optional leading plus.',
             'department.regex' => 'Department may only contain letters, numbers, spaces, and common punctuation.',

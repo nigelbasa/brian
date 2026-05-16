@@ -16,7 +16,7 @@ function validUserPayload(array $overrides = []): array
 {
     return [
         'name' => 'Jane Investigator',
-        'national_id' => 'AB-12345/90',
+        'national_id' => '12-1234567 A 12',
         'email' => 'jane.investigator@example.test',
         'phone' => '+263 77 123 4567',
         'department' => 'Digital Forensics',
@@ -59,7 +59,7 @@ test('user creation normalizes email national id and spacing', function () {
 
     $this->post(route('users.store'), validUserPayload([
         'name' => '  Jane   Investigator  ',
-        'national_id' => ' ab-12345/90 ',
+        'national_id' => ' 12-1234567 a 12 ',
         'email' => '  JANE.INVESTIGATOR@EXAMPLE.TEST  ',
         'phone' => ' +263   77   123   4567 ',
         'department' => ' Digital   Forensics ',
@@ -70,7 +70,7 @@ test('user creation normalizes email national id and spacing', function () {
     $user = User::firstOrFail();
 
     expect($user->name)->toBe('Jane Investigator');
-    expect($user->national_id)->toBe('AB-12345/90');
+    expect($user->national_id)->toBe('12-1234567 A 12');
     expect($user->email)->toBe('jane.investigator@example.test');
     expect($user->phone)->toBe('+263 77 123 4567');
     expect($user->department)->toBe('Digital Forensics');
