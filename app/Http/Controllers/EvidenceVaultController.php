@@ -84,7 +84,7 @@ class EvidenceVaultController extends Controller
                             $evidence->blockchain_tx_hash
                         );
 
-                        if ($receipt && isset($receipt['status']) && $receipt['status'] == 1) {
+                        if ($receipt && ($receipt['status'] ?? null) === 'success') {
                             $txExists = true;
                         }
                     }
@@ -157,16 +157,18 @@ class EvidenceVaultController extends Controller
 
  public function store(CreateEvidenceRequest $request)
 {
+    // Phase 1: Persist files + DB record. Wrapped in a transaction so a
+    // DB failure rolls back without orphaning the on-disk files (we clean
+    // them up explicitly on failure).
+    $storedPaths = [];
     try {
-        DB::beginTransaction();
-
         $evidenceNumber = $request->input('evidence_number')
             ?: $this->generateEvidenceNumber($request->input('case_number'));
 
-        // 1. Store each file
         $fileRecords = [];
-        foreach ($request->file('files') as $index => $uploadedFile) {
+        foreach ($request->file('files') as $uploadedFile) {
             $path = $uploadedFile->store("evidence/{$evidenceNumber}", 'local');
+            $storedPaths[] = $path;
 
             $fileRecords[] = [
                 'original_name' => $uploadedFile->getClientOriginalName(),
@@ -180,15 +182,13 @@ class EvidenceVaultController extends Controller
             ];
         }
 
-        // 2. Reassemble metadata
         $metadata = [
             'device_info'    => $request->input('device_info', ''),
             'hash_algorithm' => 'SHA-256',
             'notes'          => $request->input('notes', ''),
         ];
 
-        // 3. Save to database
-        $evidence = Evidence::create([
+        $evidence = DB::transaction(fn () => Evidence::create([
             'case_number'        => $request->input('case_number'),
             'evidence_number'    => $evidenceNumber,
             'title'              => $request->input('title'),
@@ -201,15 +201,27 @@ class EvidenceVaultController extends Controller
             'metadata'           => $metadata,
             'uploaded_by'        => auth()->id(),
             'status'             => Evidence::STATUS_PENDING_BLOCKCHAIN,
+        ]));
+    } catch (\Throwable $e) {
+        foreach ($storedPaths as $path) {
+            Storage::disk('local')->delete($path);
+        }
+        Log::error('Evidence upload failed (DB phase)', [
+            'error'   => $e->getMessage(),
+            'user_id' => auth()->id(),
         ]);
+        return back()
+            ->withInput()
+            ->withErrors(['general' => 'Failed to save evidence: ' . $e->getMessage()]);
+    }
 
-        // 4. Register on blockchain
+    // Phase 2: Blockchain registration. Runs OUTSIDE the DB transaction so a
+    // slow/unreachable RPC doesn't hold an open transaction. If it fails the
+    // record stays as STATUS_PENDING_BLOCKCHAIN and can be retried later.
+    try {
         $txHash = $this->blockchain->registerEvidence($evidence);
-
-        // 5. Mark as registered
         $evidence->markAsRegistered($txHash);
 
-        // 6. Audit log — upload only
         AuditTrail::record(
             action:     'Evidence Uploaded',
             actionType: AuditTrail::TYPE_CREATE,
@@ -218,22 +230,24 @@ class EvidenceVaultController extends Controller
             details:    "Uploaded {$evidence->title} for case {$evidence->case_number} and registered on blockchain",
         );
 
-        DB::commit();
-
         return to_route('evidence.index')
             ->with('success', 'Evidence uploaded and registered on the blockchain!');
-
     } catch (\Throwable $e) {
-        DB::rollBack();
-        Log::error('Evidence upload failed', [
-            'error'   => $e->getMessage(),
-            'trace'   => $e->getTraceAsString(),
-            'user_id' => auth()->id(),
+        Log::error('Evidence blockchain registration failed', [
+            'error'           => $e->getMessage(),
+            'evidence_number' => $evidence->evidence_number,
         ]);
 
-        return back()
-            ->withInput()
-            ->withErrors(['general' => 'Failed to upload evidence: ' . $e->getMessage()]);
+        AuditTrail::record(
+            action:     'Evidence Uploaded',
+            actionType: AuditTrail::TYPE_CREATE,
+            target:     $evidence->evidence_number,
+            targetType: 'Evidence',
+            details:    "Uploaded {$evidence->title} for case {$evidence->case_number} (blockchain registration pending: {$e->getMessage()})",
+        );
+
+        return to_route('evidence.index')
+            ->with('warning', 'Evidence saved but blockchain registration failed: ' . $e->getMessage());
     }
 }
 
@@ -284,30 +298,6 @@ public function show(string $id)
 
         return $prefix . '-' . str_pad($sequence, 4, '0', STR_PAD_LEFT);
     }
-
-// Add this method to BlockchainService.php
-
-    public function getTransactionReceipt(string $txHash): ?array
-    {
-        $response = Http::post(config('blockchain.rpc_url'), [
-            'jsonrpc' => '2.0',
-            'method'  => 'eth_getTransactionReceipt',
-            'params'  => [$txHash],
-            'id'      => 1,
-        ]);
-
-        $result = $response->json('result');
-
-        if (!$result) return null;
-
-        return [
-            'block_number' => hexdec($result['blockNumber']),
-            'block_hash'   => $result['blockHash'],
-            'gas_used'     => hexdec($result['gasUsed']),
-            'status'       => hexdec($result['status']) === 1 ? 'success' : 'failed',
-        ];
-    }
-
 
 public function download(Evidence $evidence, int $fileIndex)
 {

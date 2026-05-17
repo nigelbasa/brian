@@ -4,6 +4,7 @@ use App\Models\Evidence;
 use App\Services\BlockchainService;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
+use RuntimeException;
 
 function validEvidencePayload(UploadedFile $file, string $hash): array
 {
@@ -54,6 +55,58 @@ test('evidence uploads store the server calculated hash', function () {
     $evidence = Evidence::firstOrFail();
 
     expect($evidence->files[0]['sha256_hash'])->toBe($hash);
+});
+
+test('evidence is kept as pending when blockchain registration fails', function () {
+    Storage::fake('local');
+    $this->withoutMiddleware();
+
+    $content = 'trusted report content';
+    $hash = hash('sha256', $content);
+    $file = UploadedFile::fake()->createWithContent('report.pdf', $content);
+
+    $blockchain = Mockery::mock(BlockchainService::class);
+    $blockchain->shouldReceive('registerEvidence')
+        ->once()
+        ->andThrow(new RuntimeException('Cannot reach blockchain RPC at http://127.0.0.1:8545'));
+    $this->app->instance(BlockchainService::class, $blockchain);
+
+    $response = $this->post(route('evidence.store'), validEvidencePayload($file, $hash));
+
+    $response->assertRedirect(route('evidence.index'))
+        ->assertSessionHas('warning');
+
+    $evidence = Evidence::firstOrFail();
+
+    // Record was committed despite blockchain failure
+    expect($evidence->status)->toBe(Evidence::STATUS_PENDING_BLOCKCHAIN);
+    expect($evidence->blockchain_tx_hash)->toBeNull();
+
+    // File on disk was preserved so the record can be re-registered later
+    Storage::disk('local')->assertExists($evidence->files[0]['stored_path']);
+});
+
+test('uploaded files are cleaned up if the DB write fails', function () {
+    Storage::fake('local');
+    $this->withoutMiddleware();
+
+    $content = 'trusted report content';
+    $hash = hash('sha256', $content);
+    $file = UploadedFile::fake()->createWithContent('report.pdf', $content);
+
+    // Force the Evidence::create call to throw, simulating a DB failure mid-write.
+    Evidence::creating(function () {
+        throw new RuntimeException('forced db failure');
+    });
+
+    $this->from('/evidence-vault/create')
+        ->post(route('evidence.store'), validEvidencePayload($file, $hash))
+        ->assertRedirect('/evidence-vault/create')
+        ->assertSessionHasErrors('general');
+
+    expect(Evidence::count())->toBe(0);
+    // The store() handler should have removed the file it just wrote.
+    expect(Storage::disk('local')->allFiles())->toBeEmpty();
 });
 
 test('evidence uploads reject invalid collector and location characters', function () {

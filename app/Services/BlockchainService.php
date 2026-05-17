@@ -21,6 +21,11 @@ class BlockchainService
     private const SEL_IS_REGISTERED     = '0xc822d7f0'; // isRegistered(string)
     private const SEL_GET_EVIDENCE      = '0xb16c6ee7'; // getEvidence(string)
 
+    // RPC timeouts (seconds). Keep tight enough that an unreachable node
+    // doesn't freeze the upload/verify request indefinitely.
+    private const RPC_CONNECT_TIMEOUT = 3;
+    private const RPC_REQUEST_TIMEOUT = 15;
+
     public function __construct()
     {
         $this->rpcUrl          = config('blockchain.rpc_url');
@@ -118,6 +123,8 @@ class BlockchainService
     public function getTransactionReceipt(string $txHash): ?array
     {
         $response = Http::withHeaders(['Content-Type' => 'application/json'])
+            ->connectTimeout(self::RPC_CONNECT_TIMEOUT)
+            ->timeout(self::RPC_REQUEST_TIMEOUT)
             ->post($this->rpcUrl, [
                 'jsonrpc' => '2.0',
                 'method'  => 'eth_getTransactionReceipt',
@@ -129,11 +136,13 @@ class BlockchainService
 
         if (!$result) return null;
 
+        $statusOk = hexdec($result['status']) === 1;
+
         return [
             'block_number' => hexdec($result['blockNumber']),
             'block_hash'   => $result['blockHash'],
             'gas_used'     => hexdec($result['gasUsed']),
-            'status'       => hexdec($result['status']) === 1 ? 1 : 0,
+            'status'       => $statusOk ? 'success' : 'failed',
         ];
     }
 
@@ -209,13 +218,21 @@ class BlockchainService
 
     private function rpcCall(string $method, array $params): string
     {
-        $response = Http::withHeaders(['Content-Type' => 'application/json'])
-            ->post($this->rpcUrl, [
-                'jsonrpc' => '2.0',
-                'method'  => $method,
-                'params'  => $params,
-                'id'      => 1,
-            ]);
+        try {
+            $response = Http::withHeaders(['Content-Type' => 'application/json'])
+                ->connectTimeout(self::RPC_CONNECT_TIMEOUT)
+                ->timeout(self::RPC_REQUEST_TIMEOUT)
+                ->post($this->rpcUrl, [
+                    'jsonrpc' => '2.0',
+                    'method'  => $method,
+                    'params'  => $params,
+                    'id'      => 1,
+                ]);
+        } catch (\Illuminate\Http\Client\ConnectionException $e) {
+            throw new RuntimeException(
+                "Cannot reach blockchain RPC at {$this->rpcUrl}: {$e->getMessage()}"
+            );
+        }
 
         if ($response->failed()) {
             throw new RuntimeException("RPC request failed: {$response->body()}");

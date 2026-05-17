@@ -470,43 +470,56 @@ const CreateEvidenceFormUpdate = () => {
         }
     };
 
-    // Recalculate hashes whenever the file list changes
+    // Recalculate hashes whenever the file list changes.
+    // We read filesWithHash via the functional setState updater so the
+    // effect doesn't need to depend on it — depending on it would re-fire
+    // the effect every time a hash finishes and cause a render loop.
     React.useEffect(() => {
-        const updateHashes = async () => {
-            const next: FileWithHash[] = [];
+        let cancelled = false;
+        const toHash: File[] = [];
 
-            for (const file of data.files) {
-                const existing = filesWithHash.find((f) => f.file === file);
-                if (existing) {
-                    next.push(existing);
-                } else {
-                    next.push({ file, hash: '', isCalculating: true });
-                    calculateFileHash(file).then((hash) => {
-                        setFilesWithHash((prev) => {
-                            const updated = prev.map((f) =>
-                                f.file === file
-                                    ? { ...f, hash, isCalculating: false }
-                                    : f,
-                            );
-                            // Keep file_hashes in sync with useForm so Inertia sends them
-                            setData(
-                                'file_hashes',
-                                updated.map((f) => f.hash),
-                            );
-                            return updated;
-                        });
-                    });
-                }
-            }
+        setFilesWithHash((prev) => {
+            const next: FileWithHash[] = data.files.map((file) => {
+                const existing = prev.find((f) => f.file === file);
+                if (existing) return existing;
+                toHash.push(file);
+                return { file, hash: '', isCalculating: true };
+            });
 
-            setFilesWithHash(next);
-            setData(
-                'file_hashes',
-                next.map((f) => f.hash),
-            );
+            // Bail out if the list hasn't actually changed — prevents
+            // setData('file_hashes') from churning on unrelated re-renders.
+            const same =
+                next.length === prev.length &&
+                next.every((f, i) => f === prev[i]);
+            if (same) return prev;
+
+            setData('file_hashes', next.map((f) => f.hash));
+            return next;
+        });
+
+        toHash.forEach((file) => {
+            calculateFileHash(file).then((hash) => {
+                if (cancelled) return;
+                setFilesWithHash((prev) => {
+                    const target = prev.find((f) => f.file === file);
+                    // File removed, or already filled in (e.g. StrictMode
+                    // double-invoke) — skip.
+                    if (!target || !target.isCalculating) return prev;
+                    const updated = prev.map((f) =>
+                        f.file === file
+                            ? { ...f, hash, isCalculating: false }
+                            : f,
+                    );
+                    setData('file_hashes', updated.map((f) => f.hash));
+                    return updated;
+                });
+            });
+        });
+
+        return () => {
+            cancelled = true;
         };
-
-        updateHashes();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [data.files]);
 
     const onFileReject = React.useCallback((file: File, message: string) => {
